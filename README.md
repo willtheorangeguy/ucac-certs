@@ -106,6 +106,21 @@ Copy-Item .env.example .env      # fill in SESSION_SECRET and MANAGER_EMAILS
 Then open http://127.0.0.1:8000. Without `RESEND_API_KEY` the sign-in code is written to the
 log instead of emailed, which is how you sign in locally.
 
+### Install from a Docker release
+
+Download `env.example` and `docker-compose.yml` from the same
+[GitHub release](https://github.com/willtheorangeguy/ucac-certs/releases). Copy
+`env.example` to `.env` and set `SESSION_SECRET` and `MANAGER_EMAILS`. The sample
+already points to the exact image for that release.
+
+```bash
+docker compose up -d
+```
+
+Open http://127.0.0.1:8000. Compose stores the roster and certificate uploads in the
+`cert-data` volume. If the GHCR package is private, sign in with `docker login ghcr.io`
+using a personal access token (classic) with `read:packages` before starting Compose.
+
 ### Sign-in
 
 A six-digit code by email, no passwords. `MANAGER_EMAILS` is the entire security boundary:
