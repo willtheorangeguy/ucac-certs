@@ -4,6 +4,7 @@ import logging
 import hmac
 import json
 import os
+import re
 import tempfile
 from contextlib import asynccontextmanager
 from datetime import date, datetime
@@ -298,7 +299,8 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
                     boot_size=member.boot_size,
                     away=member.away,
                 )
-                for member in staff_repo.active() if member.supervisor
+                for member in staff_repo.active()
+                if member.supervisor and not member.first_aid_instructor
             ),
         )
 
@@ -306,6 +308,17 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     async def staff_add(request: Request, user: str = Depends(current_user)):
         form = await request.form()
         name = " ".join(str(form.get("name", "")).split())
+        email = str(form.get("email", "")).strip()
+        if not name:
+            return _staff_error("A name is required.")
+        if form.get("first_aid_instructor"):
+            if not _valid_instructor_email(email):
+                return _staff_error("A valid email address is required for First Aid Instructors.")
+            staff_repo.add(
+                name=name, email=email, member_code="", first_aid_instructor=True, actor=user
+            )
+            return RedirectResponse("/staff", status_code=303)
+
         code = str(form.get("member_code", "")).strip().upper()
         code_2 = str(form.get("member_code_2", "")).strip().upper() or None
         red_cross_fa = str(
@@ -313,8 +326,6 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         ).strip() or None
         red_cross_cpr = str(form.get("red_cross_cpr_number", "")).strip() or None
 
-        if not name:
-            return _staff_error("A name is required.")
         if not code.isalnum():
             return _staff_error("Member ID must be letters and digits only.")
         if code_2 and not code_2.isalnum():
@@ -358,7 +369,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
                 member_code=code,
                 member_code_2=code_2,
                 society_name=result.society_name,
-                email=str(form.get("email", "")).strip() or None,
+                email=email or None,
                 phone=str(form.get("phone", "")).strip() or None,
                 red_cross_number=red_cross_fa,
                 red_cross_cpr_number=red_cross_cpr,
@@ -378,7 +389,19 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         if member is None:
             return _staff_error("That staff member is no longer on the roster.")
         form = await request.form()
-        name = " ".join(str(form.get("name", "")).split()) or member.name
+        name = " ".join(str(form.get("name", "")).split())
+        email = str(form.get("email", "")).strip()
+        if form.get("first_aid_instructor"):
+            if not name:
+                return _staff_error("A name is required.")
+            if not _valid_instructor_email(email):
+                return _staff_error("A valid email address is required for First Aid Instructors.")
+            staff_repo.update(
+                staff_id, actor=user, name=name, email=email, first_aid_instructor=True
+            )
+            return RedirectResponse("/staff", status_code=303)
+
+        name = name or member.name
         code = str(form.get("member_code", "")).strip().upper() or member.member_code
         code_2 = str(form.get("member_code_2", "")).strip().upper() or None
         red_cross_fa = str(
@@ -407,7 +430,8 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         changes = {
             **lockers,
             "name": name,
-            "email": str(form.get("email", "")).strip() or None,
+            "email": email or None,
+            "first_aid_instructor": False,
             "away": int(bool(form.get("away"))),
             "red_cross_number": red_cross_fa,
             "red_cross_cpr_number": red_cross_cpr,
@@ -450,6 +474,9 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         for column_code, certified in manual.items():
             staff_repo.set_manual_cert(staff_id, column_code, certified, actor=user)
         return RedirectResponse("/staff", status_code=303)
+
+    def _valid_instructor_email(email: str) -> bool:
+        return re.fullmatch(r"[^\s@]+@[^\s@]+", email) is not None
 
     def _locker_fields(form) -> dict:
         fields = {"supervisor": bool(form.get("supervisor"))}
@@ -568,16 +595,17 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         return RedirectResponse(f"/staff?error={quote(message)}", status_code=303)
 
     # --- exports -------------------------------------------------------
-    def _grid() -> Grid:
+    def _grid(*, workplace_first_aiders: bool = False) -> Grid:
         scan_id = scan_repo.latest_complete_id()
         if scan_id is None:
             raise HTTPException(status_code=404, detail="No completed scan yet.")
         scan = scan_repo.latest() or {}
         finished = scan.get("finished_at") or datetime.now(TIMEZONE).isoformat()
         generated = datetime.fromisoformat(finished)
-        rows = grid_rows_to_member_rows(
-            rows_from_scan(database, scan_id, generated.date()), COLUMNS
-        )
+        scan_rows = rows_from_scan(database, scan_id, generated.date())
+        if workplace_first_aiders:
+            scan_rows = [row for row in scan_rows if not row["staff"].first_aid_instructor]
+        rows = grid_rows_to_member_rows(scan_rows, COLUMNS)
         notes = scan_repo.notes(scan_id)
         return Grid(
             as_of=generated.date(),
@@ -598,13 +626,15 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     @app.get("/workplace-first-aiders.xlsx")
     def export_first_aiders_excel(user: str = Depends(current_user)):
         return _download(
-            build_first_aiders_workbook, "xlsx", _grid(), stem="workplace-first-aiders"
+            build_first_aiders_workbook, "xlsx", _grid(workplace_first_aiders=True),
+            stem="workplace-first-aiders",
         )
 
     @app.get("/workplace-first-aiders.pdf")
     def export_first_aiders_pdf(user: str = Depends(current_user)):
         return _download(
-            build_first_aiders_pdf, "pdf", _grid(), stem="workplace-first-aiders"
+            build_first_aiders_pdf, "pdf", _grid(workplace_first_aiders=True),
+            stem="workplace-first-aiders",
         )
 
     @app.get("/lockers.xlsx")

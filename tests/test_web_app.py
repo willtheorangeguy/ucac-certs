@@ -92,6 +92,37 @@ def test_adding_staff_verifies_the_member_id_first(signed_in, database, monkeypa
     assert member.society_name == "Robin A Rivers"
 
 
+def test_first_aid_instructors_only_need_contact_details(signed_in, database, monkeypatch):
+    from bs4 import BeautifulSoup
+
+    def unexpected_lookup(*args, **kwargs):
+        pytest.fail("First Aid Instructor changes should not look up certificates")
+
+    monkeypatch.setattr("lss_report.web.app.verify_member_code", unexpected_lookup)
+    monkeypatch.setattr("lss_report.web.app.verify_red_cross_number", unexpected_lookup)
+    contact = {"first_aid_instructor": "true", "name": "Robin Rivers"}
+    assert "error=" in signed_in.post("/staff", data=contact).headers["location"]
+    for name, email in (("Robin Rivers", "robin@example.org"), ("Amrit Tiu", "amrit@example.org")):
+        response = signed_in.post("/staff", data={**contact, "name": name, "email": email})
+        assert response.headers["location"] == "/staff"
+
+    roster = StaffRepository(database)
+    amrit, robin = roster.active()
+    assert all(member.first_aid_instructor and not member.member_code for member in (amrit, robin))
+    response = signed_in.post(
+        f"/staff/{robin.id}/edit", data={**contact, "email": "robin.new@example.org"}
+    )
+    assert response.headers["location"] == "/staff"
+
+    page = BeautifulSoup(signed_in.get("/staff").text, "html.parser")
+    section = page.find("h2", string="First Aid Instructors").parent
+    assert "robin.new@example.org" in section.get_text()
+    edit = page.select_one(f"#edit-{robin.id}")
+    assert edit.select_one('input[name="first_aid_instructor"]').has_attr("checked")
+    assert edit.select_one('input[name="member_code"]').has_attr("disabled")
+    assert edit.select_one('input[name="email"]').has_attr("required")
+
+
 def test_adding_staff_verifies_and_saves_a_second_member_id(
     signed_in, database, monkeypatch
 ):

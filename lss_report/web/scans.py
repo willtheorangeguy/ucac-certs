@@ -156,10 +156,16 @@ def run_scan(
     red_cross: RedCrossClient | None = None,
     remote_queue=None,
 ) -> Grid | None:
-    roster = staff_repo.active()
+    active_staff = staff_repo.active()
+    roster = [member for member in active_staff if not member.first_aid_instructor]
     scan_id = scan_repo.start(triggered_by=triggered_by)
     if not roster:
-        scan_repo.fail(scan_id, "The roster is empty. Add staff before running a scan.")
+        detail = (
+            "The roster contains only First Aid Instructors."
+            if active_staff
+            else "The roster is empty. Add staff before running a scan."
+        )
+        scan_repo.fail(scan_id, detail)
         return None
 
     validator = red_cross or RedCrossClient()
@@ -183,7 +189,8 @@ def run_scan(
         return (member.id, member.name, member.member_codes, member.away,
                 member.red_cross_fa_number, member.red_cross_cpr_number)
 
-    if [identity(member) for member in roster] != [identity(member) for member in staff_repo.active()]:
+    current_roster = [member for member in staff_repo.active() if not member.first_aid_instructor]
+    if [identity(member) for member in roster] != [identity(member) for member in current_roster]:
         scan_repo.fail(scan_id, "The roster changed during the scan. Run it again to collect current records.")
         return None
     grid = build_grid(ReportData(generated_at=datetime.now(TIMEZONE), records=records))
