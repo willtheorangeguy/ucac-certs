@@ -5,37 +5,45 @@
 {# One panel for both adding and editing. `member` is None when adding, which is the
    only difference between the two: same fields, same validation, same route shape. #}
 {% macro panel(key, member, dates) %}
+  {% set instructor = member and member.first_aid_instructor %}
   <h3>Staff details</h3>
+  <div class="staff-flags">
+    <label><input type="checkbox" name="first_aid_instructor" value="true"
+                  onchange="updateStaffFields(this)" {% if instructor %}checked{% endif %}> First Aid Instructor</label>
+  </div>
   <div class="fields">
     <div>
       <label for="name-{{ key }}">Name</label>
       <input id="name-{{ key }}" type="text" name="name" value="{{ member.name if member else '' }}" required>
     </div>
-    <div>
+    <div data-certification-field {% if instructor %}hidden{% endif %}>
       <label for="code-{{ key }}">LS ID #1/Member ID</label>
       <input id="code-{{ key }}" type="text" name="member_code"
-             value="{{ member.member_code if member else '' }}" required>
+             value="{{ member.member_code if member else '' }}" {% if instructor %}disabled{% else %}required{% endif %}>
     </div>
-    <div>
+    <div data-certification-field {% if instructor %}hidden{% endif %}>
       <label for="code-2-{{ key }}">LS ID #2/Member ID</label>
       <input id="code-2-{{ key }}" type="text" name="member_code_2"
-             value="{{ member.member_code_2 or '' if member else '' }}">
+             value="{{ member.member_code_2 or '' if member else '' }}" {% if instructor %}disabled{% endif %}>
     </div>
-    <div>
+    <div data-certification-field {% if instructor %}hidden{% endif %}>
       <label for="rc-cpr-{{ key }}">Red Cross CPR-C #</label>
       <input id="rc-cpr-{{ key }}" type="text" name="red_cross_cpr_number" inputmode="numeric"
-             value="{{ member.red_cross_cpr_number or '' if member else '' }}">
+             value="{{ member.red_cross_cpr_number or '' if member else '' }}" {% if instructor %}disabled{% endif %}>
     </div>
-    <div>
+    <div data-certification-field {% if instructor %}hidden{% endif %}>
       <label for="rc-fa-{{ key }}">Red Cross SFA #</label>
       <input id="rc-fa-{{ key }}" type="text" name="red_cross_fa_number" inputmode="numeric"
-             value="{{ member.red_cross_fa_number or '' if member else '' }}">
+             value="{{ member.red_cross_fa_number or '' if member else '' }}" {% if instructor %}disabled{% endif %}>
     </div>
     <div>
       <label for="email-{{ key }}">Email</label>
-      <input id="email-{{ key }}" type="email" name="email" value="{{ member.email or '' if member else '' }}">
+      <input id="email-{{ key }}" type="email" name="email" value="{{ member.email or '' if member else '' }}"
+             {% if instructor %}required{% endif %}>
     </div>
   </div>
+  <fieldset data-certification-field style="border:0; padding:0; margin:0; min-width:0"
+            {% if instructor %}hidden disabled{% endif %}>
   <div class="staff-flags">
     <label><input type="checkbox" name="away" value="true" {% if member and member.away %}checked{% endif %}> Away</label>
     <label><input type="checkbox" name="supervisor" value="true" {% if member and member.supervisor %}checked{% endif %}> Supervisor</label>
@@ -73,36 +81,29 @@
       <input id="boot-{{ key }}" type="text" name="boot_size" value="{{ member.boot_size or '' if member else '' }}">
     </div>
   </div>
+  </fieldset>
 {% endmacro %}
 
-{% block content %}
-<h1>Staff roster</h1>
-
-{% if error %}<div class="flash">{{ error }}</div>{% endif %}
-
-<div class="panel">
-  <button type="button" onclick="document.getElementById('add-staff').showModal()">
-    <i class="fa-solid fa-user-plus" aria-hidden="true"></i> Add a staff member
-  </button>
-  <p class="muted">
-    Each LS# is checked against the Society, and each Red Cross certificate number against
-    the Red Cross, before the row is saved. Leave optional numbers blank when not needed.
-  </p>
-</div>
-
+{% macro roster_table(members, instructors=false) %}
 <div class="panel scroll">
+  {% if instructors %}<h2>First Aid Instructors</h2>{% endif %}
   <table>
     <thead>
       <tr>
-        <th>Name</th><th>Society Name</th><th>LS#</th><th>Red Cross CPR-C #</th>
-        <th>Red Cross First Aid #</th>
-        <th>Email</th><th>Away</th><th>Supervisor</th><th></th>
+        <th>Name</th>
+        {% if not instructors %}
+        <th>Society Name</th><th>LS#</th><th>Red Cross CPR-C #</th><th>Red Cross First Aid #</th>
+        {% endif %}
+        <th>Email</th>
+        {% if not instructors %}<th>Away</th><th>Supervisor</th>{% endif %}
+        <th></th>
       </tr>
     </thead>
     <tbody>
-      {% for member in staff %}
+      {% for member in members %}
       <tr>
         <td>{{ member.name }}</td>
+        {% if not instructors %}
         <td>
           {% if member.society_name and member.society_name != member.name %}
             <span class="muted">{{ member.society_name }}</span>
@@ -117,9 +118,12 @@
         </td>
         <td>{{ member.red_cross_cpr_number or '' }}</td>
         <td>{{ member.red_cross_fa_number or '' }}</td>
+        {% endif %}
         <td>{{ member.email or '' }}</td>
+        {% if not instructors %}
         <td>{{ '✓' if member.away else '' }}</td>
         <td>{{ '✓' if member.supervisor else '' }}</td>
+        {% endif %}
         <td class="actions">
           <button type="button" class="icon-button" title="Certificate copies for {{ member.name }}"
                   aria-label="Certificate copies for {{ member.name }}"
@@ -147,8 +151,28 @@
       {% endfor %}
     </tbody>
   </table>
-  <p class="muted">Removing a staff member keeps their past scan results.</p>
+  {% if not instructors %}<p class="muted">Removing a staff member keeps their past scan results.</p>{% endif %}
 </div>
+{% endmacro %}
+
+{% block content %}
+<h1>Staff roster</h1>
+
+{% if error %}<div class="flash">{{ error }}</div>{% endif %}
+
+<div class="panel">
+  <button type="button" onclick="document.getElementById('add-staff').showModal()">
+    <i class="fa-solid fa-user-plus" aria-hidden="true"></i> Add a staff member
+  </button>
+  <p class="muted">
+    Each LS# is checked against the Society, and each Red Cross certificate number against
+    the Red Cross, before the row is saved. First Aid Instructors only need a name and email.
+  </p>
+</div>
+
+{{ roster_table(staff|rejectattr('first_aid_instructor')) }}
+{% set instructors = staff|selectattr('first_aid_instructor')|list %}
+{% if instructors %}{{ roster_table(instructors, instructors=true) }}{% endif %}
 
 <dialog id="add-staff">
   <h2>Add a staff member</h2>
@@ -157,7 +181,7 @@
     <div class="dialog-actions">
       <button type="button" class="danger"
               onclick="document.getElementById('add-staff').close()">Cancel</button>
-      <button type="submit">Add and verify</button>
+      <button type="submit">Add staff member</button>
     </div>
   </form>
 </dialog>
@@ -212,4 +236,17 @@
   </form>
 </dialog>
 {% endfor %}
+<script>
+  function updateStaffFields(checkbox) {
+    const form = checkbox.form;
+    const instructor = checkbox.checked;
+    for (const field of form.querySelectorAll('[data-certification-field]')) {
+      field.hidden = instructor;
+      const control = field.matches('fieldset') ? field : field.querySelector('input');
+      control.disabled = instructor;
+    }
+    form.elements.member_code.required = !instructor;
+    form.elements.email.required = instructor;
+  }
+</script>
 {% endblock %}

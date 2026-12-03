@@ -85,6 +85,18 @@ def _cells(database, scan_id):
     }
 
 
+def test_scan_skips_first_aid_instructors(repos):
+    staff_repo, scan_repo = repos
+    staff_repo.add(name="Robin Rivers", member_code="RRV001")
+    staff_repo.add(name="Amrit Tiu", member_code="", first_aid_instructor=True)
+    society = SplitSociety()
+
+    grid = run_scan(staff_repo, scan_repo, triggered_by="test", client=society)
+
+    assert grid is not None
+    assert society.calls == ["RRV001"]
+
+
 def test_a_red_cross_first_aid_record_replaces_the_provisional_society_one(database, repos):
     staff_repo, scan_repo = repos
     member = staff_repo.add(name="Amrit Tiu", member_code="RRV001")

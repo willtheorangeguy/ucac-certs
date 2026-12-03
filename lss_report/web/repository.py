@@ -36,6 +36,7 @@ class Staff:
     fit_test_date: str | None = None
     cartridge_date: str | None = None
     boot_size: str | None = None
+    first_aid_instructor: bool = False
 
     @property
     def fit_test_expiry(self) -> date | None:
@@ -78,6 +79,7 @@ def _staff(row) -> Staff:
         phone=row["phone"],
         away=bool(row["away"]),
         supervisor=bool(row["supervisor"]),
+        first_aid_instructor=bool(row["first_aid_instructor"]),
         locker_number=row["locker_number"],
         fit_test_date=row["fit_test_date"],
         cartridge_date=row["cartridge_date"],
@@ -153,6 +155,7 @@ class StaffRepository:
         red_cross_number: str | None = None,
         red_cross_cpr_number: str | None = None,
         supervisor: bool = False,
+        first_aid_instructor: bool = False,
         locker_number: str | None = None,
         fit_test_date: str | None = None,
         cartridge_date: str | None = None,
@@ -167,8 +170,8 @@ class StaffRepository:
             cursor = connection.execute(
                 "INSERT INTO staff (name, society_name, member_code, member_code_2, email, phone,"
                 " red_cross_number, red_cross_cpr_number, away, supervisor, locker_number,"
-                " fit_test_date, cartridge_date, boot_size, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " fit_test_date, cartridge_date, boot_size, created_at, first_aid_instructor)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     name,
                     society_name,
@@ -185,6 +188,7 @@ class StaffRepository:
                     cartridge_date or None,
                     boot_size or None,
                     _now(),
+                    int(first_aid_instructor),
                 ),
             )
             staff_id = cursor.lastrowid
@@ -201,6 +205,7 @@ class StaffRepository:
             "phone",
             "away",
             "supervisor",
+            "first_aid_instructor",
             "locker_number",
             "fit_test_date",
             "cartridge_date",
@@ -246,6 +251,8 @@ class StaffRepository:
         if len(set(codes)) != len(codes):
             raise DuplicateMemberCode("The two Member IDs must be different.")
         for code in codes:
+            if not code:
+                continue
             parameters: tuple = (code, code)
             sql = (
                 "SELECT id FROM staff WHERE removed_at IS NULL"
@@ -536,7 +543,9 @@ class ScanRepository:
         """
         staff_by_id = {
             row["id"]: row
-            for row in self.db.query("SELECT * FROM staff WHERE removed_at IS NULL")
+            for row in self.db.query(
+                "SELECT * FROM staff WHERE removed_at IS NULL AND first_aid_instructor = 0"
+            )
         }
         rows = []
         for staff_id, cells in effective_cells(self.db, scan_id, as_of).items():
@@ -656,8 +665,8 @@ def rows_from_scan(database: Database, scan_id: int, as_of: date | None = None) 
     return [
         {
             "staff": _staff(row),
-            "cells": by_staff.get(row["id"], {}),
-            "error": errors.get(row["member_code"]),
+            "cells": {} if row["first_aid_instructor"] else by_staff.get(row["id"], {}),
+            "error": None if row["first_aid_instructor"] else errors.get(row["member_code"]),
         }
         for row in staff_rows
     ]

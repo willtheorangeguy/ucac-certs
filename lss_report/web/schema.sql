@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS staff (
     red_cross_number TEXT,
     red_cross_cpr_number TEXT,
     supervisor    INTEGER NOT NULL DEFAULT 0,
+    first_aid_instructor INTEGER NOT NULL DEFAULT 0,
     locker_number TEXT,
     fit_test_date TEXT,
     cartridge_date TEXT,
@@ -25,10 +26,9 @@ CREATE TABLE IF NOT EXISTS staff (
     created_at    TEXT NOT NULL
 );
 
--- Member codes are unique only among staff still on the roster, so a removed
--- member can be re-added later without colliding with their own soft-deleted row.
-CREATE UNIQUE INDEX IF NOT EXISTS staff_active_code
-    ON staff (member_code) WHERE removed_at IS NULL;
+-- Blank member codes are used for staff who only need contact details.
+CREATE UNIQUE INDEX IF NOT EXISTS staff_active_nonblank_code
+    ON staff (member_code) WHERE removed_at IS NULL AND member_code <> '';
 
 -- A certification earned outside the two verifiable sources — a third-party course,
 -- an employer-run recert — recorded by hand. It is an extra source rather than an

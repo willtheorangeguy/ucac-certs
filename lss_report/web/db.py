@@ -33,6 +33,7 @@ _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("staff", "member_code_2", "TEXT"),
     ("staff", "red_cross_cpr_number", "TEXT"),
     ("staff", "supervisor", "INTEGER NOT NULL DEFAULT 0"),
+    ("staff", "first_aid_instructor", "INTEGER NOT NULL DEFAULT 0"),
     ("staff", "locker_number", "TEXT"),
     ("staff", "fit_test_date", "TEXT"),
     ("staff", "cartridge_date", "TEXT"),
@@ -45,6 +46,8 @@ def migrate(connection: sqlite3.Connection) -> None:
         existing = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
         if column not in existing:
             connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    # schema.sql has already installed the replacement index that allows blank codes.
+    connection.execute("DROP INDEX IF EXISTS staff_active_code")
 
 
 class Database:

@@ -170,6 +170,9 @@ def test_a_database_predating_the_red_cross_column_gains_it(tmp_path):
     old.execute(
         "INSERT INTO staff (name, member_code, created_at) VALUES ('Robin Rivers', 'RRV001', '')"
     )
+    old.execute(
+        "CREATE UNIQUE INDEX staff_active_code ON staff (member_code) WHERE removed_at IS NULL"
+    )
     old.commit()
     old.close()
 
@@ -185,6 +188,10 @@ def test_a_database_predating_the_red_cross_column_gains_it(tmp_path):
         assert StaffRepository(database).active()[0].cartridge_expiry is None
         assert StaffRepository(database).active()[0].locker_number is None
         assert StaffRepository(database).active()[0].boot_size is None
+        roster = StaffRepository(database)
+        assert roster.active()[0].first_aid_instructor is False
+        roster.add(name="Instructor One", member_code="", first_aid_instructor=True)
+        roster.add(name="Instructor Two", member_code="", first_aid_instructor=True)
     finally:
         database.close()
 
