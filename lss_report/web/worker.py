@@ -12,7 +12,7 @@ from ..scraper import UpstreamError, parse_member_page
 
 JOB_SECONDS = 150
 ONLINE_SECONDS = 30
-MAX_HTML_BYTES = 2_000_000
+MAX_HTML_BYTES = 4_000_000
 ERRORS = {
     "cloudflare": "The local scanner encountered Cloudflare verification. Check Firefox on your computer.",
     "browser": "The local scanner could not complete the Society lookup. Check its connection and Firefox installation.",

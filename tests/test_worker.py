@@ -53,8 +53,12 @@ def test_worker_endpoints_require_scoped_token_not_manager_cookie(service, datab
     assert client.get("/export.xlsx", headers=HEADERS).status_code == 303
 
 
-def test_page_is_identity_checked_on_server_and_removed_after_consumption(service, database):
+@pytest.mark.parametrize("padding_bytes", [0, 2_100_000], ids=["standard", "large"])
+def test_page_is_identity_checked_on_server_and_removed_after_consumption(
+    service, database, padding_bytes
+):
     app, client, _ = service
+    html = HTML + f"<!-- {'x' * padding_bytes} -->" if padding_bytes else HTML
     client.post("/worker/claim", headers=HEADERS)
     remote = RemoteSocietyClient(app.state.worker_queue)
     with ThreadPoolExecutor() as pool:
@@ -65,7 +69,7 @@ def test_page_is_identity_checked_on_server_and_removed_after_consumption(servic
         assert client.post(f"/worker/jobs/{job['id']}", headers=HEADERS,
                            json={"lease": "wrong" * 10, "html": HTML, "error": None}).status_code == 409
         response = client.post(f"/worker/jobs/{job['id']}", headers=HEADERS,
-                               json={"lease": job["lease"], "html": HTML, "error": None})
+                               json={"lease": job["lease"], "html": html, "error": None})
         assert response.status_code == 204
         record = future.result(timeout=3)
         assert record.source_name == "Example Staff Member"
@@ -158,7 +162,7 @@ def test_worker_rejects_unsolicited_oversized_and_invalid_results(service):
                        json={"lease": "x" * 43, "html": HTML, "error": None}).status_code == 409
     assert client.post("/worker/jobs/999", headers=HEADERS,
                        json={"lease": "x" * 43, "html": HTML, "error": "arbitrary"}).status_code == 400
-    assert client.post("/worker/jobs/999", headers=HEADERS, content=b"x" * 2_002_049).status_code == 413
+    assert client.post("/worker/jobs/999", headers=HEADERS, content=b"x" * 4_002_049).status_code == 413
 
 
 @pytest.mark.parametrize("url", ["http://example.com", "https://user:password@example.com", "https://example.com/?secret=x"])
