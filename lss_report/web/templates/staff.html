@@ -7,10 +7,6 @@
 {% macro panel(key, member, dates) %}
   {% set instructor = member and member.first_aid_instructor %}
   <h3>Staff details</h3>
-  <div class="staff-flags">
-    <label><input type="checkbox" name="first_aid_instructor" value="true"
-                  onchange="updateStaffFields(this)" {% if instructor %}checked{% endif %}> First Aid Instructor</label>
-  </div>
   <div class="fields">
     <div>
       <label for="name-{{ key }}">Name</label>
@@ -42,12 +38,20 @@
              {% if instructor %}required{% endif %}>
     </div>
   </div>
+  <div class="staff-flags">
+    <label data-certification-field {% if instructor %}hidden{% endif %}>
+      <input type="checkbox" name="away" value="true"
+             {% if member and member.away %}checked{% endif %} {% if instructor %}disabled{% endif %}> Away
+    </label>
+    <label data-certification-field {% if instructor %}hidden{% endif %}>
+      <input type="checkbox" name="supervisor" value="true"
+             {% if member and member.supervisor %}checked{% endif %} {% if instructor %}disabled{% endif %}> Supervisor
+    </label>
+    <label><input type="checkbox" name="first_aid_instructor" value="true"
+                  onchange="updateStaffFields(this)" {% if instructor %}checked{% endif %}> First Aid Instructor</label>
+  </div>
   <fieldset data-certification-field style="border:0; padding:0; margin:0; min-width:0"
             {% if instructor %}hidden disabled{% endif %}>
-  <div class="staff-flags">
-    <label><input type="checkbox" name="away" value="true" {% if member and member.away %}checked{% endif %}> Away</label>
-    <label><input type="checkbox" name="supervisor" value="true" {% if member and member.supervisor %}checked{% endif %}> Supervisor</label>
-  </div>
   <hr>
   <h3>Lifeguarding certification dates</h3>
   <div class="fields">

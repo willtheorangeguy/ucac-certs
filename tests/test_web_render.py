@@ -247,6 +247,8 @@ def test_the_edit_panel_is_prefilled_with_the_stored_manual_date(client, populat
 
 
 def test_adding_goes_through_the_same_panel_as_editing(client):
+    from bs4 import BeautifulSoup
+
     text = client.get("/staff").text
     assert '<dialog id="add-staff">' in text
     # No inline add form on the page any more — the button opens the dialog.
@@ -257,3 +259,8 @@ def test_adding_goes_through_the_same_panel_as_editing(client):
     assert 'name="manual_FA" value=""' in text
     assert 'id="rc-cpr-1"' in text
     assert 'id="rc-fa-1"' in text
+
+    page = BeautifulSoup(text, "html.parser")
+    for dialog_id in ("add-staff", "edit-1"):
+        flags = page.select(f"#{dialog_id} .staff-flags input")
+        assert [flag["name"] for flag in flags] == ["away", "supervisor", "first_aid_instructor"]
