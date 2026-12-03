@@ -102,10 +102,12 @@ jobs:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           asset_dir="$(mktemp -d)"
+          image_name="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image_ref="$image_name@${IMAGE_DIGEST:?Missing image digest}"
           cp docker-compose.yml "$asset_dir/docker-compose.yml"
           cp release-source/.env.example "$asset_dir/env.example"
-          printf '\n# Docker image for this release\nUCAC_CERTS_IMAGE=ghcr.io/%s@%s\n' \
-            "${GITHUB_REPOSITORY,,}" "${IMAGE_DIGEST:?Missing image digest}" >> "$asset_dir/env.example"
+          printf '\n# Docker image for this release\nUCAC_CERTS_IMAGE=%s\n' "$image_ref" >> "$asset_dir/env.example"
+          manifest_list="$(docker buildx imagetools inspect --raw "$image_ref")"
 
           cd "$asset_dir"
           cp env.example .env
@@ -118,7 +120,11 @@ jobs:
           compose=(docker compose -f docker-compose.yml -f smoke.yml)
           for platform in linux/amd64 linux/arm64; do
             (
+              platform_digest="$(jq -er --arg arch "${platform#*/}" \
+                '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' \
+                <<< "$manifest_list")"
               export SMOKE_PLATFORM="$platform"
+              export UCAC_CERTS_IMAGE="$image_name@$platform_digest"
               trap '"${compose[@]}" down --volumes' EXIT
               "${compose[@]}" config --quiet
               "${compose[@]}" up -d --wait --wait-timeout 120
