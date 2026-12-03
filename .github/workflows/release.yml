@@ -1,0 +1,130 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag for a draft release
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'release' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+    steps:
+      - name: Check the release tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "The release tag must also be a valid Docker tag."
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == true ]]
+          fi
+
+      - name: Check out the Compose configuration
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check out the tagged application
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          path: release-source
+          persist-credentials: false
+
+      - name: Identify the source commit
+        id: source
+        run: |
+          test -f release-source/Dockerfile
+          test -f release-source/.env.example
+          revision="$(git -C release-source rev-parse HEAD)"
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            [[ "$revision" == "$GITHUB_SHA" ]]
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Sign in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare image tags and labels
+        id: metadata
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: type=raw,value=${{ env.RELEASE_TAG }}
+          flavor: latest=false
+          labels: org.opencontainers.image.revision=${{ steps.source.outputs.revision }}
+
+      - name: Build and publish the image
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: release-source
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+
+      - name: Verify the image and attach the configuration
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          asset_dir="$(mktemp -d)"
+          cp docker-compose.yml "$asset_dir/docker-compose.yml"
+          cp release-source/.env.example "$asset_dir/env.example"
+          printf '\n# Docker image for this release\nUCAC_CERTS_IMAGE=ghcr.io/%s@%s\n' \
+            "${GITHUB_REPOSITORY,,}" "${IMAGE_DIGEST:?Missing image digest}" >> "$asset_dir/env.example"
+
+          cd "$asset_dir"
+          cp env.example .env
+          printf '\nDISABLE_SCHEDULER=1\n' >> .env
+          cat > smoke.yml <<'EOF'
+          services:
+            web:
+              platform: ${SMOKE_PLATFORM}
+          EOF
+          compose=(docker compose -f docker-compose.yml -f smoke.yml)
+          for platform in linux/amd64 linux/arm64; do
+            (
+              export SMOKE_PLATFORM="$platform"
+              trap '"${compose[@]}" down --volumes' EXIT
+              "${compose[@]}" config --quiet
+              "${compose[@]}" up -d --wait --wait-timeout 120
+              curl --fail --silent --show-error http://127.0.0.1:8000/healthz | jq -e '.ok == true'
+            )
+          done
+
+          gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" \
+            env.example docker-compose.yml

@@ -1,0 +1,14 @@
+services:
+  web:
+    image: "${UCAC_CERTS_IMAGE:?Set UCAC_CERTS_IMAGE in .env to the GHCR image for your release}"
+    env_file: .env
+    environment:
+      DATABASE_PATH: /data/lss.sqlite3
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - cert-data:/data
+    restart: unless-stopped
+
+volumes:
+  cert-data:
