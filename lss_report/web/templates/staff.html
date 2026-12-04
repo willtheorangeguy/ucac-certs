@@ -90,6 +90,17 @@
   </div>
   {% endif %}
   </fieldset>
+  {% if crc_enabled %}
+  <hr>
+  <h3>Criminal Record Check</h3>
+  <div class="fields">
+    <div>
+      <label for="crc-{{ key }}">Check date</label>
+      <input id="crc-{{ key }}" type="date" name="crc_date" value="{{ member.crc_date or '' if member else '' }}">
+      <span class="muted">Expires after {{ crc_validity_years }} years</span>
+    </div>
+  </div>
+  {% endif %}
 {% endmacro %}
 
 {% macro roster_table(members, instructors=false) %}

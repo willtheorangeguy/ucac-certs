@@ -61,6 +61,7 @@ class Settings:
     warnings: tuple[str, ...] = field(default=())
     file_uploads_enabled: bool = False
     lockers_enabled: bool = False
+    crc_enabled: bool = False
 
     def is_manager(self, email: str) -> bool:
         return email.strip().casefold() in self.managers
@@ -119,4 +120,5 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
         worker_token=worker_token,
         file_uploads_enabled=_feature_enabled(env, "ENABLE_FILE_UPLOADS"),
         lockers_enabled=_feature_enabled(env, "ENABLE_LOCKERS"),
+        crc_enabled=_feature_enabled(env, "ENABLE_CRC"),
     )

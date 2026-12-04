@@ -34,6 +34,7 @@ Names are used verbatim — there is no prefix scheme.
 | `UPLOADS_PATH` | path | `uploads/` beside the database | Directory holding uploaded copies of certificates. Created on the first upload. |
 | `ENABLE_FILE_UPLOADS` | flag | `false` | Enables certificate copy uploads, downloads, and removal. |
 | `ENABLE_LOCKERS` | flag | `false` | Enables supervisor locker fields, the Lockers page and exports, and locker reminders. |
+| `ENABLE_CRC` | flag | `false` | Enables manual criminal record check dates, three-year expiry on the web dashboard, and email reminders. |
 | `SCAN_HOUR` | integer | `6` | Hour, 0–23, at which the Monday scan runs, in `America/Edmonton`. |
 | `REMINDER_HOUR` | integer | `7` | Hour, 0–23, at which the daily reminder pass runs, in `America/Edmonton`. |
 | `DISABLE_SCHEDULER` | flag | unset | Set to `1`, `true`, or `yes` to start the app without the background scheduler. |
@@ -42,9 +43,9 @@ Names are used verbatim — there is no prefix scheme.
 | `WORKER_BASE_URL` | URL | unset | Local worker only: the production application origin. Requires HTTPS, except for localhost development. |
 | `PORT` | integer | `8000` | Default for `--port`. The `--port` flag overrides it. |
 
-To enable either feature, set its flag to `true` in `.env` and restart the app. With
-Docker Compose, run `docker compose up -d` to apply the new environment. Disabling either
-feature preserves existing files, locker details, and reminder history.
+To enable an optional feature, set its flag to `true` in `.env` and restart the app. With
+Docker Compose, run `docker compose up -d` to apply the new environment. Disabling a
+feature preserves existing files, locker details, check dates, and reminder history.
 
 ### Validation
 

@@ -153,6 +153,32 @@ def test_locker_renewal_changes_reminder_schedule(database, settings):
     assert scans.due(None, settings.reminder_days, today) == []
 
 
+@pytest.mark.parametrize("threshold", [30, 14, 7])
+def test_crc_reminder_schedule_works_for_instructors_without_scan_or_lockers(database, settings, threshold):
+    roster = StaffRepository(database)
+    member = roster.add(name="Robin Rivers", member_code="", first_aid_instructor=True,
+                        email="robin@example.org", crc_date="2024-02-29")
+    expiry = date(2027, 2, 28)
+    today = expiry - timedelta(days=threshold)
+    disabled = ScanRepository(database, include_lockers=False)
+    scans = ScanRepository(database, include_lockers=False, include_crc=True)
+    assert disabled.due(None, settings.reminder_days, today) == []
+    [entry] = scans.due(None, settings.reminder_days, today)
+    assert (entry["column_code"], entry["expiry_date"], entry["threshold"]) == (
+        "CRC", expiry.isoformat(), threshold,
+    )
+    channel = RecordingChannel("email")
+    reminders = Reminders(database, settings, [channel])
+    assert len(reminders.send_due([entry])) == 1
+    assert reminders.send_due([entry]) == []
+    [message] = channel.sent
+    assert message.to == member.email
+    assert message.subject == "Criminal record check expires 2027-02-28"
+    assert f"criminal record check expires in {threshold} days" in message.body
+    assert disabled.history() == []
+    assert scans.history()[0]["column_code"] == "CRC"
+
+
 @pytest.mark.parametrize("column", ["CPR-C", "Fit test", "Cartridge"])
 def test_reminder_email_and_preview_use_preferred_name(staffed, settings, column):
     channel = RecordingChannel("email")

@@ -13,6 +13,7 @@ primary_region = "yyz"
   SOCIETY_TRANSPORT = "worker"
   ENABLE_FILE_UPLOADS = "false"
   ENABLE_LOCKERS = "true"
+  ENABLE_CRC = "true"
 
 [mounts]
   source = "lss_data"

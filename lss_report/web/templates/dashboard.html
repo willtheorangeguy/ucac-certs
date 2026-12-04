@@ -1,6 +1,16 @@
 {% extends "base.html" %}
 {% set page = 'dashboard' %}
 {% block title %}Certification Overview{% endblock %}
+{% macro expiry_cell(cell) %}
+  {% set status = cell.status if cell else 'missing' %}
+  <td class="cert"
+      {% if status == 'expired' %}style="background:#{{ theme.EXPIRED }};color:#000"
+      {% elif status == 'expiring' %}style="background:#{{ theme.EXPIRING }};color:#000"
+      {% elif status == 'missing' %}style="background:#{{ theme.MISSING }};color:#fff"{% endif %}
+      {% if cell and cell.source_award %}title="{{ cell.source_award }}"{% endif %}>
+    {{ cell.expiry_date if cell and cell.expiry_date else '' }}
+  </td>
+{% endmacro %}
 {% block content %}
 <h1>Certification Overview</h1>
 
@@ -33,20 +43,23 @@
     <span class="swatch" style="background:#{{ theme.EXPIRED }}">Expired</span>
     <span class="swatch" style="background:#{{ theme.EXPIRING }}">Expires within 30 days</span>
     <span class="swatch" style="background:#{{ theme.MISSING }};color:#fff">No award on record</span>
-    &nbsp; Valid from certification date:
+    &nbsp; Valid from recorded date:
     {% for column in columns %}{{ column.code }} {{ column.validity_years }}yr{% if not loop.last %} · {% endif %}{% endfor %}
+    {% if crc_enabled %} · CRC {{ crc_validity_years }}yr{% endif %}
   </p>
 </div>
 
 {% if not has_scan %}
-<div class="panel"><p>Run a scan to populate the grid.</p></div>
-{% else %}
+<div class="panel"><p>Run a scan to populate certification results.</p></div>
+{% endif %}
+{% if has_scan or rows %}
 <div class="panel scroll">
   <table>
     <thead>
       <tr>
         <th>Name</th>
         {% for column in columns %}<th>{{ column.code }}</th>{% endfor %}
+        {% if crc_enabled %}<th>CRC</th>{% endif %}
         <th>LS#</th>
       </tr>
     </thead>
@@ -55,7 +68,7 @@
       {% for row in rows %}
         {% if row.staff.away and not ns.away %}
           {% set ns.away = true %}
-          <tr><th colspan="{{ columns|length + 2 }}">Away</th></tr>
+          <tr><th colspan="{{ columns|length + (3 if crc_enabled else 2) }}">Away</th></tr>
         {% endif %}
         <tr>
           <td>{{ row.staff.display_name }}</td>
@@ -63,17 +76,10 @@
             <td class="cert" colspan="{{ columns|length }}" style="background:#{{ theme.ERROR }};color:#000">{{ row.error }}</td>
           {% else %}
             {% for column in columns %}
-              {% set cell = row.cells.get(column.code) %}
-              {% set status = cell.status if cell else 'missing' %}
-              <td class="cert"
-                  {% if status == 'expired' %}style="background:#{{ theme.EXPIRED }};color:#000"
-                  {% elif status == 'expiring' %}style="background:#{{ theme.EXPIRING }};color:#000"
-                  {% elif status == 'missing' %}style="background:#{{ theme.MISSING }};color:#fff"{% endif %}
-                  {% if cell and cell.source_award %}title="{{ cell.source_award }}"{% endif %}>
-                {{ cell.expiry_date if cell and cell.expiry_date else '' }}
-              </td>
+              {{ expiry_cell(row.cells.get(column.code)) }}
             {% endfor %}
           {% endif %}
+          {% if crc_enabled %}{{ expiry_cell(row.crc) }}{% endif %}
           <td class="cert">
             {{ row.staff.member_code }}
             {% if row.staff.member_code_2 %}<br>{{ row.staff.member_code_2 }}{% endif %}
