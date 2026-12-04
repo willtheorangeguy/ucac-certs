@@ -213,3 +213,54 @@ def test_locker_details_round_trip_and_calendar_expiries(staff):
     assert updated.supervisor is False
     assert updated.fit_test_expiry is None
     assert updated.locker_number == "007"
+
+
+def test_retention_purge_expires_only_old_archive(staff, settings, database, monkeypatch):
+    import io
+    from lss_report.web import server
+    from lss_report.web.files import FileStore
+
+    monkeypatch.setattr(server, "load_settings", lambda: settings)
+    old = staff.add(name="Former employee", member_code="OLD")
+    recent = staff.add(name="Recent employee", member_code="NEW")
+    stored = FileStore(settings.uploads_path).save(io.BytesIO(b"%PDF-sample"))
+    staff.add_file(old.id, filename="card.pdf", stored_name=stored.stored_name,
+                   content_type="application/pdf", size_bytes=stored.size, actor="manager")
+    staff.remove(old.id, actor="manager")
+    staff.remove(recent.id, actor="manager")
+    with database.write() as connection:
+        connection.execute("UPDATE staff SET removed_at='2000-01-01' WHERE id=?", (old.id,))
+    assert server.main(["--purge-older-than-days", "30"]) == 0
+    assert staff.get(old.id) is None
+    assert staff.get(recent.id)
+    assert not (settings.uploads_path / stored.stored_name).exists()
+
+
+def test_migrated_public_ids_survive_purge_and_restart(tmp_path):
+    import sqlite3
+    from lss_report.web.db import Database, SCHEMA
+
+    path = tmp_path / "old.sqlite3"
+    with sqlite3.connect(path) as old:
+        old.executescript(SCHEMA.read_text().replace("PRIMARY KEY AUTOINCREMENT", "PRIMARY KEY"))
+        old.execute("INSERT INTO staff(id,name,member_code,created_at) VALUES (7,'Old','OLD','')")
+        old.execute("INSERT INTO certificate_file VALUES (9,7,'card.pdf','card.pdf','application/pdf',5,'manager','')")
+    old.close()
+    db = Database(path)
+    try:
+        assert StaffRepository(db).file(9).staff_id == 7
+        with db.write() as conn:
+            conn.execute("DELETE FROM staff WHERE id=7")
+        assert db.query_one("SELECT stored_name FROM pending_file_delete")[0] == "card.pdf"
+    finally:
+        db.close()
+    db = Database(path)
+    try:
+        repo = StaffRepository(db)
+        new = repo.add(name="New", member_code="NEW")
+        file = repo.add_file(new.id, filename="new.pdf", stored_name="new.pdf",
+                             content_type="application/pdf", size_bytes=5, actor="manager")
+        assert new.id > 7 and file.id > 9
+        assert repo.get(7) is None and repo.file(9) is None
+    finally:
+        db.close()

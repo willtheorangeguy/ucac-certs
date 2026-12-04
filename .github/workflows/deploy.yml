@@ -55,7 +55,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Install verified flyctl 0.5.26
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --output flyctl.tar.gz https://github.com/superfly/flyctl/releases/download/v0.5.26/flyctl_0.5.26_Linux_x86_64.tar.gz
+          echo "71d9243d5bc339c53c4333a3c1d81feab75cb36a33ee9882468585fa7b2dd068  flyctl.tar.gz" | sha256sum --check
+          mkdir fly-bin
+          tar -xzf flyctl.tar.gz -C fly-bin flyctl
+          echo "$PWD/fly-bin" >> "$GITHUB_PATH"
 
       - name: Deploy to Fly
         env:

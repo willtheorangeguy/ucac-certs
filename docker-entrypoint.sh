@@ -6,6 +6,7 @@ set -e
 
 if [ "$(id -u)" = "0" ]; then
     mkdir -p /data
+    chmod 0700 /data
     chown -R app:app /data
     exec su app -s /bin/sh -c "exec $*"
 fi

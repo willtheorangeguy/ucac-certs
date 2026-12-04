@@ -64,8 +64,7 @@ US-hosted.
     ```
 
     !!! danger
-        `BASE_URL` must match the deployed origin exactly. An `https` value is what marks
-        the session cookie `Secure`, so a wrong value quietly weakens every session.
+        `BASE_URL` must match the deployed origin exactly. Production requires HTTPS and sets the `Secure` cookie attribute.
 
 4. Deploy.
 
@@ -120,15 +119,13 @@ on that domain.
 Because each recipient counts separately, the application sends one message per person
 rather than batching a reminder to several addresses.
 
-With `RESEND_API_KEY` unset the application still runs, but nothing is sent and nobody can
-sign in on a deployed instance — the code is only written to the log, and production logs
-deliberately omit it.
+Production startup requires a mail key and an HTTPS public origin.
 
 ### Deliverability
 
 A brand-new sending domain mailing an institutional address fits the shape of a phishing
 message, and it will be filtered before anyone reports a bug. The sign-in mail carries a
-six-digit code and no URL at all, which is the single biggest thing that helps: a link
+8-character alphanumeric code and no URL at all, which is the single biggest thing that helps: a link
 scanner has nothing to follow. Three more:
 
 - Add a DMARC record. Start permissive and tighten later:
@@ -288,3 +285,22 @@ reproducible. Deciding how long that
 should be kept is a policy question, not a code one.
 
 {{ support() }}
+
+## Data protection and retention
+
+The application stores the SQLite database, its journal files, and certificate copies
+on the data volume. Use encrypted storage and encrypted, access-restricted backups.
+On Windows, restrict the data directory ACL to the service identity and backup
+operators. On POSIX systems, restrict existing data and upload directories to mode
+0700 and existing certificate files to 0600. Include exported workbooks and PDFs
+in the same handling policy. The application limits stored uploads to 1 GiB.
+
+Removing staff closes access to their certificate URLs immediately. For permanent
+retention cleanup, stop the server and run `lss-web --env-file .env
+--purge-older-than-days DAYS` on the data volume, substituting the organization's
+approved retention period. This deletes archived staff and their documents, finished
+scan history, old audit events, and old notification history. Expire backups under
+the same policy. No retention interval is selected automatically.
+
+To revoke all sessions for one manager, run `lss-web --env-file .env --revoke-sessions EMAIL`
+against the same database. Remove the address from the allowlist to prevent future sign-ins.

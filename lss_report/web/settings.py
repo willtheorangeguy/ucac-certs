@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from ..config import ConfigurationError, society_transport
 
@@ -62,6 +63,7 @@ class Settings:
     file_uploads_enabled: bool = False
     lockers_enabled: bool = False
     crc_enabled: bool = False
+    dev_log_codes: bool = False
 
     def is_manager(self, email: str) -> bool:
         return email.strip().casefold() in self.managers
@@ -69,10 +71,6 @@ class Settings:
     @property
     def email_enabled(self) -> bool:
         return bool(self.resend_api_key)
-
-    @property
-    def is_local(self) -> bool:
-        return any(host in self.base_url for host in ("127.0.0.1", "localhost", "testserver"))
 
 
 def load_settings(environ: dict[str, str] | None = None) -> Settings:
@@ -86,6 +84,8 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
     secret = env.get("SESSION_SECRET", "").strip()
     if not secret:
         raise ConfigurationError("SESSION_SECRET is required.")
+    if secret == "change-me-to-a-long-random-string-at-least-32-chars":
+        raise ConfigurationError("Replace the public example SESSION_SECRET.")
     if len(secret) < 32:
         raise ConfigurationError("SESSION_SECRET must be at least 32 characters.")
 
@@ -95,8 +95,19 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
     if any("@" not in address for address in managers):
         raise ConfigurationError("MANAGER_EMAILS contains an entry that is not an address.")
 
-    if not env.get("RESEND_API_KEY"):
-        warnings.append("RESEND_API_KEY is unset; login codes will be written to the log instead.")
+    dev_log_codes = _feature_enabled(env, "DEV_LOG_CODES")
+    base_url = env.get("BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+    origin = urlsplit(base_url)
+    loopback = origin.hostname in {"localhost", "127.0.0.1", "::1"}
+    if not origin.hostname or origin.username or origin.password or origin.path or origin.query or origin.fragment:
+        raise ConfigurationError("BASE_URL must be a plain web origin.")
+    if dev_log_codes and not loopback:
+        raise ConfigurationError("DEV_LOG_CODES requires a loopback BASE_URL.")
+    if origin.scheme != "https" and not (dev_log_codes and origin.scheme == "http" and loopback):
+        raise ConfigurationError("BASE_URL must use HTTPS outside explicit local development.")
+    mail_key = env.get("RESEND_API_KEY", "").strip()
+    if not mail_key and not dev_log_codes:
+        raise ConfigurationError("RESEND_API_KEY is required outside explicit local development.")
 
     # Copies of certificates default to sitting beside the database rather than at a
     # fixed path, so a deployment that moves its data volume takes them along without
@@ -109,9 +120,10 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
         database_path=database_path,
         uploads_path=uploads_path,
         session_secret=secret,
-        base_url=env.get("BASE_URL", "http://127.0.0.1:8000").rstrip("/"),
+        base_url=base_url,
+        dev_log_codes=dev_log_codes,
         managers=managers,
-        resend_api_key=env.get("RESEND_API_KEY") or None,
+        resend_api_key=mail_key or None,
         mail_from=env.get("MAIL_FROM", "certifications@example.org"),
         scan_hour=_hour(env, "SCAN_HOUR", "6"),
         reminder_hour=_hour(env, "REMINDER_HOUR", "7"),

@@ -10,7 +10,7 @@ interface or a health check, and the interactive OpenAPI pages are disabled — 
 
 ## HTTP routes
 
-All routes are served by `lss_report.web.app.create_app`. Sessions are carried in a signed
+All routes are served by `lss_report.web.app.create_app`. Sessions are carried in an opaque
 `lss_session` cookie. A route marked **session** answers `303 See Other` with
 `Location: /login` when the cookie is missing, invalid, or belongs to an address that is no
 longer in `MANAGER_EMAILS`.
@@ -19,13 +19,13 @@ longer in `MANAGER_EMAILS`.
 
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/login` | none | Sign-in form. `?sent=1` swaps it for the code form; `?bad=1` marks a wrong code; `?denied=1` reports an address with no access. |
-| `POST` | `/login` | none | Form field `email`. Always `303`, to `/login?sent=1` for a manager or `/login?denied=1` otherwise. A manager also gets the `lss_pending` cookie, a signed record of which address the code went to. |
-| `POST` | `/verify` | `lss_pending` | Form field `code`. Redeems the six-digit code for the address in the cookie, sets the session cookie, `303` to `/`. A wrong, expired, or already-used code is `303` to `/login?sent=1&bad=1`; a missing or forged cookie is `303` to `/login`. Neither sets a session cookie. |
-| `POST` | `/logout` | none | Clears the cookie and redirects to `/login`. |
+| `GET` | `/login` | none | Sign-in form. `?sent=1` swaps it for the code form; `?bad=1` marks a wrong code. |
+| `POST` | `/login` | none | Form field `email`. Valid submissions receive `303` to `/login?sent=1` and the `lss_pending` cookie, a signed record of which address the code went to. |
+| `POST` | `/verify` | `lss_pending` | Form field `code`. Redeems the 8-character alphanumeric code for the address in the cookie, sets the session cookie, `303` to `/`. A wrong, expired, or already-used code is `303` to `/login?sent=1&bad=1`; a missing or forged cookie is `303` to `/login`. Neither sets a session cookie. |
+| `POST` | `/logout` | none | Revokes the server-side session, clears the cookie and redirects to `/login`. |
 
 ```bash
-curl -i -X POST -d "email=manager@example.org" http://127.0.0.1:8000/login
+curl -i -H "Origin: http://127.0.0.1:8000" -X POST -d "email=manager@example.org" http://127.0.0.1:8000/login
 ```
 
 ```text
@@ -33,11 +33,7 @@ HTTP/1.1 303 See Other
 location: /login?sent=1
 ```
 
-!!! warning
-    `POST /login` deliberately distinguishes an approved address from an unapproved one.
-    That is clearer for staff, and it does let someone probe which addresses are managers.
-    The per-address and per-IP rate limits — five attempts per fifteen minutes — are what
-    keep the probing slow. A rejected address never has a code created for it.
+Browser POST requests require an Origin or Referer from the configured public origin. Worker endpoints authenticate separately using their bearer credential.
 
 ### Dashboard and scans
 
@@ -64,11 +60,11 @@ Once a scan has run, `latest` is the scan row itself — `id`, `started_at`, `fi
 
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/staff` | session | The active roster. `?error=` renders a message, HTML-escaped. |
-| `POST` | `/staff` | session | Adds a staff member from the panel. Always `303` to `/staff`, or to `/staff?error=...` on rejection. |
+| `GET` | `/staff` | session | The active roster. |
+| `POST` | `/staff` | session | Adds a staff member from the panel. Returns `303` to `/staff` on success. Validation errors render on the roster with status `422`. |
 | `POST` | `/staff/{staff_id}/edit` | session | Saves the same panel for an existing member. |
 | `POST` | `/staff/{staff_id}/adopt-name` | session | Replaces the roster spelling with the Society's. No-op when no Society name is stored. |
-| `POST` | `/staff/{staff_id}/remove` | session | Soft delete. Historical scan results are kept. |
+| `POST` | `/staff/{staff_id}/remove` | session | Requires the form’s `revision`. A stale revision returns `409`. Successful removal archives the entry. |
 
 `POST /staff` and `POST /staff/{staff_id}/edit` take the same form, because the interface
 uses one panel for both — the **Add a staff member** button and the pencil on a row open
@@ -147,7 +143,7 @@ ahead are yellow. Later dates have no fill.
 With a signed-in session in `COOKIE`, save locker details through the existing edit route:
 
 ```bash
-curl -i -b "lss_session=$COOKIE" --data-urlencode "supervisor=true" --data-urlencode "locker_number=007" --data-urlencode "fit_test_date=2024-10-06" --data-urlencode "cartridge_date=2022-10-06" --data-urlencode "boot_size=9.5" http://127.0.0.1:8000/staff/1/edit
+curl -i -H "Origin: http://127.0.0.1:8000" -b "lss_session=$COOKIE" --data-urlencode "supervisor=true" --data-urlencode "locker_number=007" --data-urlencode "fit_test_date=2024-10-06" --data-urlencode "cartridge_date=2022-10-06" --data-urlencode "boot_size=9.5" http://127.0.0.1:8000/staff/1/edit
 ```
 
 ```text
@@ -178,7 +174,7 @@ kept for that member.
 
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
-| `POST` | `/staff/{staff_id}/files` | session | Stores one uploaded copy. `multipart/form-data`, field `document`. Always `303` to `/staff`, or to `/staff?error=...` on rejection. |
+| `POST` | `/staff/{staff_id}/files` | session | Stores one uploaded copy. `multipart/form-data`, field `document`. Returns `303` to `/staff` on success. Validation errors render on the roster with status `422`. |
 | `GET` | `/staff/{staff_id}/files/{file_id}` | session | The stored copy, as an attachment under the name it was uploaded with. |
 | `POST` | `/staff/{staff_id}/files/{file_id}/remove` | session | Forgets the copy and deletes the file itself. |
 
@@ -250,10 +246,12 @@ Runs the web application. This is the primary entry point.
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--host` | string | `0.0.0.0` | Interface to bind. |
+| `--host` | string | `127.0.0.1` | Interface to bind. |
 | `--port` | integer | `PORT`, else `8000` | Port to bind. |
 | `--env-file` | path | none | Load settings from a dotenv file. Existing environment variables win. |
 | `--seed` | path | none | One-time roster import from a `staff.json`. Ignored once the database has any staff. |
+| `--revoke-sessions` | email | none | Sign a manager out on all devices and exit. |
+| `--purge-older-than-days` | days | none | Apply the selected retention period offline and exit. See [Deployment](deployment.md#data-protection-and-retention). |
 | `--seed-only` | flag | off | Import the roster and exit without starting the server. |
 
 ```bash

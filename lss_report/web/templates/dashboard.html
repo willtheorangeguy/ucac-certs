@@ -30,6 +30,7 @@
     {% else %}Local scanner offline. Start it on your computer to run a scan.{% endif %}
   </p>
   {% endif %}
+  {% if last_success %}<p class="muted">Showing results from {{ last_success.finished_at[:16] }} UTC ({{ scan_age }} day{% if scan_age != 1 %}s{% endif %} ago).</p>{% endif %}
   <p class="muted" id="scan-status">
     {% if latest %}
       Last scan {{ latest.started_at[:16] }} UTC — {{ latest.status }}

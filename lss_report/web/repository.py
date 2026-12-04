@@ -32,6 +32,7 @@ class Staff:
     red_cross_number: str | None = None
     red_cross_cpr_number: str | None = None
 
+    revision: int = 1
     supervisor: bool = False
     locker_number: str | None = None
     fit_test_date: str | None = None
@@ -84,6 +85,7 @@ def _staff(row) -> Staff:
         email=row["email"],
         phone=row["phone"],
         away=bool(row["away"]),
+        revision=row["revision"],
         supervisor=bool(row["supervisor"]),
         first_aid_instructor=bool(row["first_aid_instructor"]),
         crc_date=row["crc_date"],
@@ -135,6 +137,10 @@ class DuplicateMemberCode(ValueError):
     pass
 
 
+class ArchivedStaffError(ValueError):
+    pass
+
+
 class StaffRepository:
     def __init__(self, database: Database) -> None:
         self.db = database
@@ -144,6 +150,9 @@ class StaffRepository:
             "SELECT * FROM staff WHERE removed_at IS NULL ORDER BY away, name COLLATE NOCASE"
         )
         return [_staff(row) for row in rows]
+
+    def is_active(self, staff_id: int) -> bool:
+        return self.db.query_one("SELECT id FROM staff WHERE id=? AND removed_at IS NULL", (staff_id,)) is not None
 
     def get(self, staff_id: int) -> Staff | None:
         row = self.db.query_one("SELECT * FROM staff WHERE id = ?", (staff_id,))
@@ -201,7 +210,7 @@ class StaffRepository:
                 ),
             )
             staff_id = cursor.lastrowid
-            _audit(connection, actor, "staff.add", member_code, name)
+            _audit(connection, actor, "staff.add", str(staff_id), None)
         return self.get(staff_id)  # type: ignore[return-value]
 
     def update(self, staff_id: int, *, actor: str, **fields) -> Staff | None:
@@ -244,10 +253,10 @@ class StaffRepository:
         assignments = ", ".join(f"{key} = ?" for key in changes)
         with self.db.write() as connection:
             connection.execute(
-                f"UPDATE staff SET {assignments} WHERE id = ? AND removed_at IS NULL",
+                f"UPDATE staff SET {assignments}, revision=revision+1 WHERE id = ? AND removed_at IS NULL",
                 (*changes.values(), staff_id),
             )
-            _audit(connection, actor, "staff.update", str(staff_id), json.dumps(changes))
+            _audit(connection, actor, "staff.update", str(staff_id), json.dumps(sorted(changes)))
         return self.get(staff_id)
 
     def _ensure_codes_available(
@@ -274,14 +283,17 @@ class StaffRepository:
             if self.db.query_one(sql, parameters):
                 raise DuplicateMemberCode(f"{code} is already on the roster.")
 
-    def remove(self, staff_id: int, *, actor: str) -> None:
+    def remove(self, staff_id: int, *, actor: str, revision: int | None = None) -> bool:
         """Soft delete. Historical scan results stay so past reports remain reproducible."""
         with self.db.write() as connection:
-            connection.execute(
-                "UPDATE staff SET removed_at = ? WHERE id = ? AND removed_at IS NULL",
-                (_now(), staff_id),
+            cursor = connection.execute(
+                "UPDATE staff SET removed_at=? WHERE id=? AND removed_at IS NULL AND (? IS NULL OR revision=?)",
+                (_now(), staff_id, revision, revision),
             )
+            if not cursor.rowcount:
+                return False
             _audit(connection, actor, "staff.remove", str(staff_id), None)
+            return True
 
     def manual_certs(self, staff_id: int) -> dict[str, str]:
         """Manual certification dates for one staff member, keyed by column code."""
@@ -305,12 +317,16 @@ class StaffRepository:
         if column_code not in COLUMNS_BY_CODE:
             raise ValueError(f"{column_code} is not a tracked column.")
         with self.db.write() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if not self.is_active(staff_id):
+                return
             if certification_date is None:
                 cursor = connection.execute(
                     "DELETE FROM manual_cert WHERE staff_id = ? AND column_code = ?",
                     (staff_id, column_code),
                 )
                 if cursor.rowcount:
+                    connection.execute("UPDATE staff SET revision=revision+1 WHERE id=?", (staff_id,))
                     _audit(connection, actor, "manual_cert.clear", str(staff_id), column_code)
                 return
             connection.execute(
@@ -320,12 +336,13 @@ class StaffRepository:
                 " certification_date = excluded.certification_date",
                 (staff_id, column_code, certification_date.isoformat(), _now()),
             )
+            connection.execute("UPDATE staff SET revision=revision+1 WHERE id=?", (staff_id,))
             _audit(
                 connection,
                 actor,
                 "manual_cert.set",
                 str(staff_id),
-                f"{column_code} {certification_date.isoformat()}",
+                column_code,
             )
 
     def files(self, staff_id: int) -> list[CertificateFile]:
@@ -337,7 +354,7 @@ class StaffRepository:
         return [_certificate_file(row) for row in rows]
 
     def file(self, file_id: int) -> CertificateFile | None:
-        row = self.db.query_one("SELECT * FROM certificate_file WHERE id = ?", (file_id,))
+        row = self.db.query_one("SELECT f.* FROM certificate_file f JOIN staff s ON s.id=f.staff_id WHERE f.id=? AND s.removed_at IS NULL", (file_id,))
         return _certificate_file(row) if row else None
 
     def add_file(
@@ -351,12 +368,16 @@ class StaffRepository:
         actor: str,
     ) -> CertificateFile:
         with self.db.write() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if not self.is_active(staff_id):
+                raise ArchivedStaffError("That staff member is no longer on the roster.")
             cursor = connection.execute(
                 "INSERT INTO certificate_file (staff_id, filename, stored_name, content_type,"
                 " size_bytes, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (staff_id, filename, stored_name, content_type, size_bytes, actor, _now()),
             )
-            _audit(connection, actor, "file.add", str(staff_id), filename)
+            connection.execute("UPDATE staff SET revision=revision+1 WHERE id=?", (staff_id,))
+            _audit(connection, actor, "file.add", str(staff_id), None)
         return self.file(cursor.lastrowid)  # type: ignore[return-value]
 
     def remove_file(self, file_id: int, *, actor: str) -> CertificateFile | None:
@@ -366,7 +387,8 @@ class StaffRepository:
             return None
         with self.db.write() as connection:
             connection.execute("DELETE FROM certificate_file WHERE id = ?", (file_id,))
-            _audit(connection, actor, "file.remove", str(record.staff_id), record.filename)
+            connection.execute("UPDATE staff SET revision=revision+1 WHERE id=?", (record.staff_id,))
+            _audit(connection, actor, "file.remove", str(record.staff_id), None)
         return record
 
     def seed_from_file(self, path: Path, *, actor: str = "seed") -> int:
@@ -539,11 +561,15 @@ class ScanRepository:
         row = self.db.query_one("SELECT * FROM scan ORDER BY id DESC LIMIT 1")
         return dict(row) if row else None
 
-    def latest_complete_id(self) -> int | None:
+    def latest_complete(self) -> dict | None:
         row = self.db.query_one(
-            "SELECT id FROM scan WHERE status = 'complete' ORDER BY id DESC LIMIT 1"
+            "SELECT id, finished_at FROM scan WHERE status = 'complete' ORDER BY id DESC LIMIT 1"
         )
-        return row["id"] if row else None
+        return dict(row) if row else None
+
+    def latest_complete_id(self) -> int | None:
+        scan = self.latest_complete()
+        return scan["id"] if scan else None
 
     def notes(self, scan_id: int) -> list[dict]:
         return [dict(row) for row in self.db.query(

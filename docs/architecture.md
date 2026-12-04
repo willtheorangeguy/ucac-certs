@@ -59,7 +59,7 @@ purpose-issued first aid award outranks it.
 
 `society_client` selects `FirefoxSocietyClient` by default. Each scan owns one browser
 session on its worker thread, spaces lookups 1.1 seconds apart, and retries twice on
-429 and transient 5xx responses while honouring `Retry-After`. A redirect back to the
+429 and transient 5xx responses within a 60-second lookup budget. Provider retry delays over ten seconds end the lookup. A redirect back to the
 directory with an invalid-ID message becomes a per-row error. Browser challenges have
 a bounded wait and produce an upstream error if verification does not finish.
 
@@ -174,7 +174,7 @@ new fit test or arrange a cartridge replacement.
 | `db.py` | One shared `sqlite3` connection guarded by an `RLock`. |
 | `files.py` | Uploaded copies of certificates: what is accepted, and where the bytes go. |
 | `repository.py` | All SQL. `StaffRepository` owns the roster; `ScanRepository` owns scans, results, notes, and the reminder schedule. |
-| `auth.py` | Sign-in code issue and redeem, rate limiting, signed session and pending cookies. |
+| `auth.py` | Sign-in code issue and redeem, rate limiting, revocable sessions and signed pending cookies. |
 | `scans.py` | `verify_member_code` and `verify_red_cross_number` for roster entry, `run_scan`, and `ScanRunner` — the worker thread. |
 | `notify.py` | The `Channel` protocol, the Resend email channel, and reminder deduplication. |
 | `scheduler.py` | A daemon thread ticking once a minute, firing the weekly scan and the daily reminder pass. |

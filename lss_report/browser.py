@@ -12,6 +12,7 @@ from urllib.parse import quote, urlsplit
 
 from playwright.sync_api import Error as BrowserError, sync_playwright
 
+from .lookup import LookupDeadline, retry_wait
 from .models import MemberRecord, StaffMember
 from .scraper import BASE_URL, UpstreamError, parse_member_page
 
@@ -99,15 +100,16 @@ class FirefoxSocietyClient:
         """Return an identity page, or None for a confirmed missing member."""
         if self._page is None:
             raise RuntimeError("Use FirefoxSocietyClient as a context manager.")
+        budget = LookupDeadline()
         if self._has_requested:
-            self.sleep(self.delay_seconds)
+            budget.pause(self.delay_seconds, self.sleep)
         self._has_requested = True
         url = BASE_URL + quote(member_code, safe="")
         for attempt in range(self.retries + 1):
             try:
                 self._response = None
-                self._page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_seconds * 1000)
-                deadline = time.monotonic() + self.challenge_seconds
+                self._page.goto(url, wait_until="domcontentloaded", timeout=min(self.timeout_seconds, budget.remaining()) * 1000)
+                deadline = min(budget.end, time.monotonic() + self.challenge_seconds)
                 while self._challenged() and time.monotonic() < deadline:
                     self._page.wait_for_timeout(250)
                 if self._challenged():
@@ -123,9 +125,7 @@ class FirefoxSocietyClient:
                 if response.status in _TRANSIENT:
                     if attempt == self.retries:
                         raise UpstreamError(f"Society lookup failed after retries (HTTP {response.status}).")
-                    from .redcross import _retry_wait
-
-                    self.sleep(_retry_wait(response.headers.get("retry-after"), attempt))
+                    budget.pause(retry_wait(response.headers.get("retry-after"), attempt), self.sleep)
                     continue
                 if response.status != 200:
                     raise UpstreamError(f"Society lookup returned HTTP {response.status}.")
@@ -133,7 +133,7 @@ class FirefoxSocietyClient:
                 if target.scheme != "https" or target.netloc != "www.lifesaving.org":
                     raise UpstreamError("The Society lookup redirected unexpectedly.")
                 if target.path.rstrip("/") == _LOOKUP_PATH:
-                    if "Invalid Member Id." not in self._page.locator("body").inner_text():
+                    if "Invalid Member Id." not in self._page.locator("body").inner_text(timeout=budget.remaining() * 1000):
                         raise UpstreamError("The Society lookup redirected without a member result.")
                     return None
                 if target.path.rstrip("/") != _MEMBER_PATH:
@@ -143,5 +143,5 @@ class FirefoxSocietyClient:
                 if attempt == self.retries:
                     # Browser exception messages can include the member ID in a URL.
                     raise UpstreamError("Unable to complete the Society lookup in Firefox.") from None
-                self.sleep(2**attempt)
+                budget.pause(retry_wait(None, attempt), self.sleep)
         raise AssertionError("Unreachable retry state")

@@ -25,7 +25,7 @@ def service(settings, database, monkeypatch):
     monkeypatch.setenv("DISABLE_SCHEDULER", "1")
     config = replace(settings, society_transport="worker", worker_token=TOKEN)
     app = create_app(config, database)
-    with TestClient(app, follow_redirects=False) as client:
+    with TestClient(app, headers={"Origin": settings.base_url}, follow_redirects=False) as client:
         yield app, client, config
 
 
@@ -198,3 +198,9 @@ def test_roster_edit_during_scan_discards_stale_results(database):
     assert scans.latest()["status"] == "failed"
     assert scans.latest_complete_id() is None
     assert database.query("SELECT * FROM scan_result") == []
+
+
+def test_worker_claim_accepts_bearer_without_browser_origin(service):
+    _, client, _ = service
+    del client.headers["origin"]
+    assert client.post("/worker/claim", headers=HEADERS).status_code == 204

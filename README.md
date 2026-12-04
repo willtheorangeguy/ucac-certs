@@ -104,30 +104,31 @@ Copy-Item .env.example .env      # fill in SESSION_SECRET and MANAGER_EMAILS
 .venv\Scripts\python.exe -m lss_report.web.server --env-file .env --seed staff.json
 ```
 
-Then open http://127.0.0.1:8000. Without `RESEND_API_KEY` the sign-in code is written to the
-log instead of emailed, which is how you sign in locally.
+Then open http://127.0.0.1:8000. For local code delivery in the server log, set `DEV_LOG_CODES=true` and
+`BASE_URL=http://127.0.0.1:8000` in the settings file before starting the server.
 
 ### Install from a Docker release
 
 Download `env.example` and `docker-compose.yml` from the same
 [GitHub release](https://github.com/willtheorangeguy/ucac-certs/releases). Copy
-`env.example` to `.env` and set `SESSION_SECRET` and `MANAGER_EMAILS`. The sample
+`env.example` to `.env` and configure a generated `SESSION_SECRET`, `MANAGER_EMAILS`,
+`RESEND_API_KEY`, verified `MAIL_FROM`, and your HTTPS `BASE_URL`. The sample
 already points to the exact image for that release.
 
 ```bash
 docker compose up -d
 ```
 
-Open http://127.0.0.1:8000. Compose stores the roster and certificate uploads in the
+Point your HTTPS reverse proxy at 127.0.0.1:8000 and open the configured public origin. Compose stores the roster and certificate uploads in the
 `cert-data` volume. If the GHCR package is private, sign in with `docker login ghcr.io`
 using a personal access token (classic) with `read:packages` before starting Compose.
 
 ### Sign-in
 
-A six-digit code by email, no passwords. `MANAGER_EMAILS` is the entire security boundary:
+An 8-character alphanumeric code by email, no passwords. `MANAGER_EMAILS` is the entire security boundary:
 only listed addresses can obtain a code. Codes are stored as a digest keyed with
 `SESSION_SECRET`, single-use, and expire in 15 minutes. Requesting a code and guessing one
-are each rate-limited to five attempts per fifteen minutes, per address and per IP.
+are each rate-limited to five attempts per fifteen minutes, per client IP.
 
 The mail contains no link, deliberately. Institutional filters drop sign-in links to
 unfamiliar hosts as phishing, and a code gives a link scanner nothing to follow.

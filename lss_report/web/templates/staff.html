@@ -165,6 +165,7 @@
              else, so the attribute itself has to be single-quoted. #}
           <form method="post" action="/staff/{{ member.id }}/remove"
                 onsubmit='return confirm("Remove " + {{ member.name|tojson }} + " from the roster?")'>
+            <input type="hidden" name="revision" value="{{ member.revision }}">
             <button type="submit" class="icon-button danger" title="Remove {{ member.name }}"
                     aria-label="Remove {{ member.name }}">
               <i class="fa-solid fa-trash-can" aria-hidden="true"></i>

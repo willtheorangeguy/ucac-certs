@@ -5,7 +5,7 @@ import pytest
 from lss_report.config import ConfigurationError
 from lss_report.web.settings import load_settings
 
-BASE = {"SESSION_SECRET": "x" * 40, "MANAGER_EMAILS": "manager@example.org"}
+BASE = {"DEV_LOG_CODES": "true", "SESSION_SECRET": "x" * 40, "MANAGER_EMAILS": "manager@example.org"}
 
 
 def _env(**overrides) -> dict:
@@ -72,3 +72,18 @@ def test_worker_transport_requires_a_scoped_credential():
     settings = load_settings(_env(SOCIETY_TRANSPORT="worker", LOCAL_WORKER_TOKEN="x" * 43))
     assert settings.society_transport == "worker"
     assert "x" * 43 not in repr(settings)
+
+
+def test_published_example_secret_is_rejected():
+    with pytest.raises(ConfigurationError, match="public example"):
+        load_settings(_env(SESSION_SECRET="change-me-to-a-long-random-string-at-least-32-chars"))
+
+
+def test_localhost_substring_does_not_enable_development_logging():
+    with pytest.raises(ConfigurationError, match="loopback"):
+        load_settings(_env(BASE_URL="https://localhost.example.org"))
+
+
+def test_production_requires_email_delivery():
+    with pytest.raises(ConfigurationError, match="RESEND_API_KEY"):
+        load_settings(_env(BASE_URL="https://certs.example.org", DEV_LOG_CODES="false"))

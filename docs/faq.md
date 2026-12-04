@@ -230,30 +230,17 @@ Questions about why the tool behaves the way it does. Error messages with a fix 
     Manager membership is re-checked on every request, not just at sign-in. If your address
     was removed from `MANAGER_EMAILS`, your existing cookie stops working immediately.
 
-    If *everyone* was signed out at once, `SESSION_SECRET` changed. Every cookie is signed
-    with it, so rotating it invalidates all of them.
+    If *everyone* was signed out at once, `SESSION_SECRET` changed. Stored session digests depend on that key.
 
 ??? question "Why is there no password?"
 
-    There is no password to leak, reuse, or reset. Sign-in is a single-use six-digit code,
+    There is no password to leak, reuse, or reset. Sign-in is a single-use 8-character alphanumeric code,
     valid for 15 minutes, sent to an address on the manager allowlist. That allowlist is the
     entire security boundary — anyone on it can sign in, and nobody else can.
 
     It used to be a link in the email. Institutional mail filters treat a link to an
     unfamiliar host as phishing and drop the message, so a code replaced it: there is
-    nothing in the mail for a scanner to follow. Six digits is only a million values, so
-    redeeming a code is rate limited exactly as requesting one is — five tries per fifteen
-    minutes, per address and per IP.
-
-??? question "The sign-in form told me my address has no access. Doesn't that leak who the managers are?"
-
-    Yes, and that is a known trade. Telling someone their address is not approved is much
-    clearer than a message that could mean either "check your email" or "you have no
-    access", and this is an internal tool for a handful of people.
-
-    What makes it defensible is the rate limit: five attempts per fifteen minutes, counted
-    both per address and per IP. Probing the allowlist is possible but slow, and a rejected
-    address never has a code created for it. Reverting to a single identical response for
-    both cases closes the oracle, and is a two-line change.
+    nothing in the mail for a scanner to follow. Redeeming a code is rate limited exactly as requesting one is — five tries per fifteen
+    minutes, per client IP.
 
 {{ support() }}

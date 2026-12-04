@@ -55,7 +55,7 @@ def populated(database, settings):
 @pytest.fixture
 def client(settings, populated):
     app = create_app(settings, populated)
-    with TestClient(app, follow_redirects=False) as test_client:
+    with TestClient(app, headers={"Origin": settings.base_url}, follow_redirects=False) as test_client:
         test_client.cookies.set(
             SESSION_COOKIE, Auth(populated, settings).create_session("manager@example.org")
         )
@@ -143,6 +143,23 @@ def test_workplace_first_aiders_exports_download(client):
     assert pdf.status_code == 200
     assert pdf.content.startswith(b"%PDF-")
     assert "workplace-first-aiders-" in pdf.headers["content-disposition"]
+
+
+@pytest.mark.parametrize("later_status", ["running", "failed"])
+def test_export_dates_follow_the_scan_that_supplied_the_results(client, populated, later_status):
+    scans = ScanRepository(populated)
+    with populated.write() as connection:
+        connection.execute("UPDATE scan SET finished_at = ? WHERE id = ?",
+                           ("2024-01-12T15:30:00+00:00", scans.latest_complete_id()))
+    newer_id = scans.start(triggered_by="test")
+    if later_status == "failed":
+        scans.fail(newer_id, "Provider unavailable")
+
+    for stem in ("export", "workplace-first-aiders"):
+        for extension in ("xlsx", "pdf"):
+            response = client.get(f"/{stem}.{extension}")
+            assert response.status_code == 200
+            assert f'-2024-01-12.{extension}"' in response.headers["content-disposition"]
 
 
 def test_dashboard_links_both_workplace_first_aiders_formats(client):

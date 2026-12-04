@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
@@ -30,14 +30,15 @@ from .db import Database
 from .files import (
     ACCEPT_ATTRIBUTE,
     MAX_BYTES,
-    TOO_LARGE,
     FileStore,
     RejectedUpload,
     clean_filename,
 )
+from .limits import RequestLimits
 from .notify import EmailChannel, Message, Reminders
 from .repository import (
     CRC_VALIDITY_YEARS,
+    ArchivedStaffError,
     DuplicateMemberCode,
     ScanRepository,
     StaffRepository,
@@ -71,6 +72,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        store.finish_deletions(database)
         auth.purge_expired()
         if worker_queue is not None:
             worker_queue.reset()
@@ -85,6 +87,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app = FastAPI(
         title="Aquatic Centre Certifications", docs_url=None, redoc_url=None, lifespan=lifespan
     )
+    app.add_middleware(RequestLimits, origin=settings.base_url)
     app.state.scheduler = scheduler
     app.state.settings = settings
     app.state.database = database
@@ -178,35 +181,25 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
 
     # --- authentication ------------------------------------------------
     @app.get("/login", response_class=HTMLResponse)
-    def login_form(request: Request, sent: bool = False, denied: bool = False, bad: bool = False):
-        return render(request, "login.html", sent=sent, denied=denied, bad=bad)
+    def login_form(request: Request, sent: bool = False, bad: bool = False):
+        return render(request, "login.html", sent=sent, bad=bad)
+
+    def deliver_code(email: str, code: str) -> None:
+        try:
+            email_channel.send(Message(
+                to=email, subject="Your certification dashboard sign-in code",
+                body=f"Your sign-in code is {code}\n\nIt works once and expires {LOGIN_CODE_MINUTES} minutes after the first request.",
+            ))
+        except Exception:
+            logger.error("Login code delivery failed")
 
     @app.post("/login")
-    def login_submit(request: Request, email: str = Form(...)):
+    def login_submit(request: Request, background: BackgroundTasks, email: str = Form(..., max_length=254)):
         client = request.client.host if request.client else "unknown"
+        email = email.strip().casefold()
         code = auth.issue_login_code(email, client=client)
         if code:
-            try:
-                email_channel.send(
-                    Message(
-                        to=email.strip(),
-                        subject="Your certification dashboard sign-in code",
-                        body=(
-                            f"Your sign-in code is {code}\n\n"
-                            f"It works once and expires in {LOGIN_CODE_MINUTES} minutes.\n"
-                            "If you did not ask to sign in, ignore this message.\n"
-                        ),
-                    )
-                )
-            except Exception:  # noqa: BLE001 - never reveal delivery state to the caller
-                logger.exception("Login code delivery failed")
-        # Telling the caller their address is not approved is a deliberate trade of
-        # security for clarity: it lets someone probe which addresses are managers.
-        # The per-address and per-IP rate limits are what keep that probing slow.
-        # Revert to a single response for both cases to close the oracle.
-        if not settings.is_manager(email):
-            logger.info("Rejected sign-in attempt for an address that is not a manager")
-            return RedirectResponse("/login?denied=1", status_code=303)
+            background.add_task(deliver_code, email, code)
         response = RedirectResponse("/login?sent=1", status_code=303)
         # The code form has to know which address the code went to. Carrying it in a
         # signed cookie keeps it out of the URL and means the reader does not retype it.
@@ -214,7 +207,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
             PENDING_COOKIE,
             auth.create_pending(email),
             httponly=True,
-            secure=settings.base_url.startswith("https"),
+            secure=settings.base_url.lower().startswith("https://"),
             samesite="lax",
             max_age=LOGIN_CODE_MINUTES * 60,
         )
@@ -235,7 +228,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
             SESSION_COOKIE,
             auth.create_session(signed_in),
             httponly=True,
-            secure=settings.base_url.startswith("https"),
+            secure=settings.base_url.lower().startswith("https://"),
             samesite="lax",
             max_age=30 * 86400,
         )
@@ -243,7 +236,8 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         return response
 
     @app.post("/logout")
-    def logout():
+    def logout(request: Request):
+        auth.logout(request.cookies.get(SESSION_COOKIE))
         response = RedirectResponse("/login", status_code=303)
         response.delete_cookie(SESSION_COOKIE)
         response.delete_cookie(PENDING_COOKIE)
@@ -271,6 +265,11 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
                     {"expiry_date": expiry.isoformat(), "status": status_for(expiry, today)}
                     if expiry else None
                 )
+        last_success = database.query_one("SELECT finished_at FROM scan WHERE id=?", (scan_id,))
+        scan_age = None
+        if last_success:
+            finished = datetime.fromisoformat(last_success["finished_at"])
+            scan_age = max(0, (today - finished.astimezone(TIMEZONE).date()).days)
         return render(
             request,
             "dashboard.html",
@@ -280,6 +279,8 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
             running=runner.running,
             statuses=CellStatus,
             has_scan=scan_id is not None,
+            last_success=last_success,
+            scan_age=scan_age,
             worker_mode=worker_queue is not None,
             worker_online=worker_queue.online() if worker_queue is not None else None,
         )
@@ -296,7 +297,10 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
 
     # --- roster --------------------------------------------------------
     @app.get("/staff", response_class=HTMLResponse)
-    def staff_list(request: Request, user: str = Depends(current_user), error: str = ""):
+    def staff_list(request: Request, user: str = Depends(current_user)):
+        return roster_page(request, user)
+
+    def roster_page(request: Request, user: str, error: str = ""):
         roster = staff_repo.active()
         return render(
             request,
@@ -344,14 +348,14 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         name = " ".join(str(form.get("name", "")).split())
         email = str(form.get("email", "")).strip()
         if not name:
-            return _staff_error("A name is required.")
+            return _staff_error(request, user, "A name is required.")
         try:
             crc_date = _crc_date(form) if settings.crc_enabled else None
         except ValueError as exc:
-            return _staff_error(str(exc))
+            return _staff_error(request, user, str(exc))
         if form.get("first_aid_instructor"):
             if not _valid_instructor_email(email):
-                return _staff_error("A valid email address is required for First Aid Instructors.")
+                return _staff_error(request, user, "A valid email address is required for First Aid Instructors.")
             staff_repo.add(
                 name=name, email=email, member_code="", first_aid_instructor=True,
                 crc_date=crc_date, actor=user,
@@ -366,42 +370,42 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         red_cross_cpr = str(form.get("red_cross_cpr_number", "")).strip() or None
 
         if not code.isalnum():
-            return _staff_error("Member ID must be letters and digits only.")
+            return _staff_error(request, user, "Member ID must be letters and digits only.")
         if code_2 and not code_2.isalnum():
-            return _staff_error("The second Member ID must be letters and digits only.")
+            return _staff_error(request, user, "The second Member ID must be letters and digits only.")
         if code_2 == code:
-            return _staff_error("The two Member IDs must be different.")
+            return _staff_error(request, user, "The two Member IDs must be different.")
         if red_cross_fa and not red_cross_fa.isdigit():
-            return _staff_error("The Red Cross Standard First Aid number must be digits only.")
+            return _staff_error(request, user, "The Red Cross Standard First Aid number must be digits only.")
         if red_cross_cpr and not red_cross_cpr.isdigit():
-            return _staff_error("The Red Cross CPR-C number must be digits only.")
+            return _staff_error(request, user, "The Red Cross CPR-C number must be digits only.")
         try:
             manual = _manual_dates(form)
             lockers = _locker_fields(form)
         except ValueError as exc:
-            return _staff_error(str(exc))
+            return _staff_error(request, user, str(exc))
 
         # Verify against the Society now, so a typo is caught at entry rather than
         # surfacing as an empty row after the next scan.
         result = await verify_society(code, name)
         if not result.ok:
-            return _staff_error(f"{code}: {result.error}")
+            return _staff_error(request, user, f"{code}: {result.error}")
         if code_2:
             second_result = await verify_society(code_2, name)
             if not second_result.ok:
-                return _staff_error(f"{code_2}: {second_result.error}")
+                return _staff_error(request, user, f"{code_2}: {second_result.error}")
         if red_cross_fa:
             certificate = await run_in_threadpool(
                 verify_red_cross_number, red_cross_fa, result.society_name or name, expected_column=FIRST_AID
             )
             if not certificate.ok:
-                return _staff_error(f"Red Cross First Aid {red_cross_fa}: {certificate.error}")
+                return _staff_error(request, user, f"Red Cross First Aid {red_cross_fa}: {certificate.error}")
         if red_cross_cpr:
             certificate = await run_in_threadpool(
                 verify_red_cross_number, red_cross_cpr, result.society_name or name, expected_column=CPR_C
             )
             if not certificate.ok:
-                return _staff_error(f"Red Cross CPR-C {red_cross_cpr}: {certificate.error}")
+                return _staff_error(request, user, f"Red Cross CPR-C {red_cross_cpr}: {certificate.error}")
         try:
             member = staff_repo.add(
                 name=name,
@@ -418,7 +422,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
                 actor=user,
             )
         except DuplicateMemberCode as exc:
-            return _staff_error(str(exc))
+            return _staff_error(request, user, str(exc))
         for column_code, certified in manual.items():
             staff_repo.set_manual_cert(member.id, column_code, certified, actor=user)
         return RedirectResponse("/staff", status_code=303)
@@ -426,8 +430,8 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     @app.post("/staff/{staff_id}/edit")
     async def staff_edit(staff_id: int, request: Request, user: str = Depends(current_user)):
         member = staff_repo.get(staff_id)
-        if member is None:
-            return _staff_error("That staff member is no longer on the roster.")
+        if member is None or not staff_repo.is_active(staff_id):
+            return _staff_error(request, user, "That staff member is no longer on the roster.")
         form = await request.form()
         name = " ".join(str(form.get("name", "")).split())
         email = str(form.get("email", "")).strip()
@@ -436,12 +440,12 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
                 {"crc_date": _crc_date(form)} if settings.crc_enabled and "crc_date" in form else {}
             )
         except ValueError as exc:
-            return _staff_error(str(exc))
+            return _staff_error(request, user, str(exc))
         if form.get("first_aid_instructor"):
             if not name:
-                return _staff_error("A name is required.")
+                return _staff_error(request, user, "A name is required.")
             if not _valid_instructor_email(email):
-                return _staff_error("A valid email address is required for First Aid Instructors.")
+                return _staff_error(request, user, "A valid email address is required for First Aid Instructors.")
             staff_repo.update(
                 staff_id, actor=user, name=name, email=email, first_aid_instructor=True,
                 **crc_change,
@@ -457,22 +461,22 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         red_cross_cpr = str(form.get("red_cross_cpr_number", "")).strip() or None
 
         if not code.isalnum():
-            return _staff_error("Member ID must be letters and digits only.")
+            return _staff_error(request, user, "Member ID must be letters and digits only.")
         if code_2 and not code_2.isalnum():
-            return _staff_error("The second Member ID must be letters and digits only.")
+            return _staff_error(request, user, "The second Member ID must be letters and digits only.")
         if code_2 == code:
-            return _staff_error("The two Member IDs must be different.")
+            return _staff_error(request, user, "The two Member IDs must be different.")
         if red_cross_fa and not red_cross_fa.isdigit():
-            return _staff_error("The Red Cross Standard First Aid number must be digits only.")
+            return _staff_error(request, user, "The Red Cross Standard First Aid number must be digits only.")
         if red_cross_cpr and not red_cross_cpr.isdigit():
-            return _staff_error("The Red Cross CPR-C number must be digits only.")
+            return _staff_error(request, user, "The Red Cross CPR-C number must be digits only.")
         # Everything is validated before anything is written, so a bad date at the
         # bottom of the panel cannot leave the details above it half-saved.
         try:
             manual = _manual_dates(form)
             lockers = _locker_fields(form)
         except ValueError as exc:
-            return _staff_error(str(exc))
+            return _staff_error(request, user, str(exc))
 
         changes = {
             **lockers,
@@ -494,31 +498,31 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         if code != member.member_code:
             result = await verify_society(code, name)
             if not result.ok:
-                return _staff_error(f"{code}: {result.error}")
+                return _staff_error(request, user, f"{code}: {result.error}")
             changes["member_code"] = code
             changes["society_name"] = result.society_name
         if code_2 and code_2 != member.member_code_2:
             second_result = await verify_society(code_2, name)
             if not second_result.ok:
-                return _staff_error(f"{code_2}: {second_result.error}")
+                return _staff_error(request, user, f"{code_2}: {second_result.error}")
         matching_name = changes.get("society_name") or member.society_name or name
         if red_cross_fa and red_cross_fa != member.red_cross_fa_number:
             certificate = await run_in_threadpool(
                 verify_red_cross_number, red_cross_fa, matching_name, expected_column=FIRST_AID
             )
             if not certificate.ok:
-                return _staff_error(f"Red Cross First Aid {red_cross_fa}: {certificate.error}")
+                return _staff_error(request, user, f"Red Cross First Aid {red_cross_fa}: {certificate.error}")
         if red_cross_cpr and red_cross_cpr != member.red_cross_cpr_number:
             certificate = await run_in_threadpool(
                 verify_red_cross_number, red_cross_cpr, matching_name, expected_column=CPR_C
             )
             if not certificate.ok:
-                return _staff_error(f"Red Cross CPR-C {red_cross_cpr}: {certificate.error}")
+                return _staff_error(request, user, f"Red Cross CPR-C {red_cross_cpr}: {certificate.error}")
 
         try:
             staff_repo.update(staff_id, actor=user, **changes)
         except DuplicateMemberCode as exc:
-            return _staff_error(str(exc))
+            return _staff_error(request, user, str(exc))
         for column_code, certified in manual.items():
             staff_repo.set_manual_cert(staff_id, column_code, certified, actor=user)
         return RedirectResponse("/staff", status_code=303)
@@ -569,36 +573,33 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     # --- stored copies of certificates ---------------------------------
     @app.post("/staff/{staff_id}/files", dependencies=[Depends(require_file_uploads)])
     async def staff_file_add(staff_id: int, request: Request, user: str = Depends(current_user)):
-        if staff_repo.get(staff_id) is None:
-            return _staff_error("That staff member is no longer on the roster.")
-        # A declared length is the caller's to understate, so save() counts the bytes
-        # as well; checking it here only spares the disk from spooling an upload that
-        # is already obviously too large. The slack covers the multipart envelope.
-        declared = request.headers.get("content-length", "")
-        if declared.isdigit() and int(declared) > MAX_BYTES + 8192:
-            return _staff_error(TOO_LARGE)
-        form = await request.form()
-        upload = form.get("document")
-        if not isinstance(upload, UploadFile) or not upload.filename:
-            return _staff_error("Choose a file to attach.")
-        # The bytes land on disk first: nothing is recorded for a file that was
-        # refused, and nothing is stored that no row points at.
-        try:
-            stored = store.save(upload.file)
-        except RejectedUpload as exc:
-            return _staff_error(str(exc))
-        try:
-            staff_repo.add_file(
-                staff_id,
-                filename=clean_filename(upload.filename),
-                stored_name=stored.stored_name,
-                content_type=stored.kind.content_type,
-                size_bytes=stored.size,
-                actor=user,
-            )
-        except Exception:
-            store.delete(stored.stored_name)
-            raise
+        if not staff_repo.is_active(staff_id):
+            return _staff_error(request, user, "That staff member is no longer on the roster.")
+        async with request.form(max_files=1, max_fields=8) as form:
+            upload = form.get("document")
+            if not isinstance(upload, UploadFile) or not upload.filename:
+                return _staff_error(request, user, "Choose a file to attach.")
+            # The bytes land on disk first: nothing is recorded for a file that was
+            # refused, and nothing is stored that no row points at.
+            try:
+                stored = await run_in_threadpool(store.save, upload.file)
+            except RejectedUpload as exc:
+                return _staff_error(request, user, str(exc))
+            try:
+                staff_repo.add_file(
+                    staff_id,
+                    filename=clean_filename(upload.filename),
+                    stored_name=stored.stored_name,
+                    content_type=stored.kind.content_type,
+                    size_bytes=stored.size,
+                    actor=user,
+                )
+            except ArchivedStaffError as exc:
+                store.delete(stored.stored_name)
+                return _staff_error(request, user, str(exc))
+            except Exception:
+                store.delete(stored.stored_name)
+                raise
         return RedirectResponse("/staff", status_code=303)
 
     @app.get("/staff/{staff_id}/files/{file_id}", dependencies=[Depends(require_file_uploads)])
@@ -628,7 +629,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         record = staff_repo.file(file_id)
         if record is not None and record.staff_id == staff_id:
             staff_repo.remove_file(file_id, actor=user)
-            store.delete(record.stored_name)
+            store.finish_deletions(database)
         return RedirectResponse("/staff", status_code=303)
 
     @app.post("/staff/{staff_id}/adopt-name")
@@ -639,8 +640,9 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         return RedirectResponse("/staff", status_code=303)
 
     @app.post("/staff/{staff_id}/remove")
-    def staff_remove(staff_id: int, user: str = Depends(current_user)):
-        staff_repo.remove(staff_id, actor=user)
+    def staff_remove(staff_id: int, revision: int = Form(...), user: str = Depends(current_user)):
+        if not staff_repo.remove(staff_id, actor=user, revision=revision):
+            raise HTTPException(409, "Roster entry changed. Reload before removing it.")
         return RedirectResponse("/staff", status_code=303)
 
     def _attachment(filename: str) -> str:
@@ -650,19 +652,20 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         ascii_name = filename.encode("ascii", "replace").decode("ascii").replace('"', "'")
         return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
 
-    def _staff_error(message: str) -> RedirectResponse:
-        from urllib.parse import quote
-
-        return RedirectResponse(f"/staff?error={quote(message)}", status_code=303)
+    def _staff_error(request: Request, user: str, message: str) -> HTMLResponse:
+        response = roster_page(request, user, message)
+        response.status_code = 422
+        return response
 
     # --- exports -------------------------------------------------------
     def _grid(*, workplace_first_aiders: bool = False) -> Grid:
-        scan_id = scan_repo.latest_complete_id()
-        if scan_id is None:
+        scan = scan_repo.latest_complete()
+        if scan is None:
             raise HTTPException(status_code=404, detail="No completed scan yet.")
-        scan = scan_repo.latest() or {}
-        finished = scan.get("finished_at") or datetime.now(TIMEZONE).isoformat()
-        generated = datetime.fromisoformat(finished)
+        if not scan["finished_at"]:
+            raise HTTPException(status_code=409, detail="The completed scan has no verification timestamp.")
+        scan_id = scan["id"]
+        generated = datetime.fromisoformat(scan["finished_at"])
         scan_rows = rows_from_scan(database, scan_id, generated.date())
         if workplace_first_aiders:
             scan_rows = [row for row in scan_rows if not row["staff"].first_aid_instructor]
