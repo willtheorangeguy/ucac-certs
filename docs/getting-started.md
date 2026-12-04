@@ -51,7 +51,6 @@ other install paths are covered in [Installation](installation.md).
     INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
     ```
 
-
 3. Open `http://127.0.0.1:8000`, which redirects to the sign-in page. Enter one of the
     addresses from `MANAGER_EMAILS` and submit. The page swaps to a box for an 8-character alphanumeric
     code.
