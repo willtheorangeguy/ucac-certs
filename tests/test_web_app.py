@@ -484,6 +484,71 @@ def test_the_roster_lists_the_copies_a_member_has(signed_in, member):
     assert "fa-file-circle-plus" in page.text
 
 
+@pytest.mark.parametrize(
+    ("uploads_enabled", "lockers_enabled"), [(False, False), (True, False), (False, True)]
+)
+def test_feature_flags_independently_control_staff_tools(
+    signed_in, database, member, settings, monkeypatch, uploads_enabled, lockers_enabled
+):
+    from dataclasses import replace
+    from datetime import datetime, timedelta
+
+    from lss_report.awards import add_years
+    from lss_report.web.scans import TIMEZONE
+
+    roster = StaffRepository(database)
+    today = datetime.now(TIMEZONE).date()
+    certified = add_years(today + timedelta(days=30), -2)
+    fit_test_date = certified.isoformat()
+    roster.update(member.id, actor="test", supervisor=True, locker_number="007",
+                  fit_test_date=fit_test_date)
+    assert _upload(signed_in, member.id).status_code == 303
+    [document] = roster.files(member.id)
+    document_url = f"/staff/{member.id}/files/{document.id}"
+
+    config = replace(settings, file_uploads_enabled=uploads_enabled, lockers_enabled=lockers_enabled)
+    monkeypatch.setenv("DISABLE_SCHEDULER", "1")
+    app = create_app(config, database)
+    with TestClient(app, follow_redirects=False) as client:
+        client.cookies.set(SESSION_COOKIE, Auth(database, config).create_session("manager@example.org"))
+        page = client.get("/staff").text
+        assert ("Certificate copies" in page) == uploads_enabled
+        assert ("Locker information" in page) == lockers_enabled
+        assert ('name="supervisor"' in page) == lockers_enabled
+        assert ('href="/lockers"' in page) == lockers_enabled
+        assert 'name="first_aid_instructor"' in page
+        assert client.get(document_url).status_code == (200 if uploads_enabled else 404)
+        if not uploads_enabled:
+            assert _upload(client, member.id).status_code == 404
+            assert client.post(f"{document_url}/remove").status_code == 404
+            assert roster.files(member.id) == [document]
+            assert (settings.uploads_path / document.stored_name).exists()
+
+        for url in ("/lockers", "/lockers.xlsx", "/lockers.pdf"):
+            assert client.get(url).status_code == (200 if lockers_enabled else 404)
+        if not lockers_enabled:
+            response = client.post(f"/staff/{member.id}/edit", data={
+                "name": "Updated Name", "locker_number": "999", "fit_test_date": "invalid",
+            })
+            assert response.headers["location"] == "/staff"
+            saved = roster.get(member.id)
+            assert (saved.name, saved.supervisor, saved.locker_number, saved.fit_test_date) == (
+                "Updated Name", True, "007", fit_test_date,
+            )
+
+        roster.set_manual_cert(member.id, "FA", certified, actor="test")
+        preview = client.get("/reminders").text
+        assert "FA &nbsp;" in preview
+        assert ("Fit test &nbsp;" in preview) == lockers_enabled
+        reminders = []
+        monkeypatch.setattr(app.state.reminders, "send_due", lambda due: reminders.extend(due) or [])
+        due_on = add_years(certified, 2) - timedelta(days=30)
+        app.state.scheduler._send_reminders(due_on)
+        assert {item["column_code"] for item in reminders} == (
+            {"FA", "Fit test"} if lockers_enabled else {"FA"}
+        )
+
+
 def test_lockers_show_only_active_supervisors(signed_in, database):
     repo = StaffRepository(database)
     repo.add(name="Supervisor Person", member_code="SUP001", supervisor=True,

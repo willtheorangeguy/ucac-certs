@@ -56,7 +56,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     settings = settings or load_settings()
     database = database or Database(settings.database_path)
     staff_repo = StaffRepository(database)
-    scan_repo = ScanRepository(database)
+    scan_repo = ScanRepository(database, include_lockers=settings.lockers_enabled)
     auth = Auth(database, settings)
     worker_queue = WorkerQueue(database) if settings.society_transport == "worker" else None
     runner = ScanRunner(staff_repo, scan_repo, remote_queue=worker_queue)
@@ -101,6 +101,14 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         if email is None:
             raise HTTPException(status_code=303, headers={"Location": "/login"})
         return email
+
+    def require_file_uploads() -> None:
+        if not settings.file_uploads_enabled:
+            raise HTTPException(status_code=404)
+
+    def require_lockers() -> None:
+        if not settings.lockers_enabled:
+            raise HTTPException(status_code=404)
 
     def worker_auth(request: Request):
         if worker_queue is None or not settings.worker_token:
@@ -157,6 +165,8 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
                 "theme": theme,
                 "accept": ACCEPT_ATTRIBUTE,
                 "max_upload_mb": MAX_BYTES // (1024 * 1024),
+                "file_uploads_enabled": settings.file_uploads_enabled,
+                "lockers_enabled": settings.lockers_enabled,
                 **context,
             },
         )
@@ -275,11 +285,14 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
             # The edit panel is server-rendered per row, so its manual dates come
             # down with the page rather than through a second request.
             manual={member.id: staff_repo.manual_certs(member.id) for member in roster},
-            documents={member.id: staff_repo.files(member.id) for member in roster},
+            documents=(
+                {member.id: staff_repo.files(member.id) for member in roster}
+                if settings.file_uploads_enabled else {}
+            ),
             error=error,
         )
 
-    @app.get("/lockers", response_class=HTMLResponse)
+    @app.get("/lockers", response_class=HTMLResponse, dependencies=[Depends(require_lockers)])
     def lockers_page(request: Request, user: str = Depends(current_user)):
         return render(
             request, "lockers.html", user=user,
@@ -479,6 +492,8 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         return re.fullmatch(r"[^\s@]+@[^\s@]+", email) is not None
 
     def _locker_fields(form) -> dict:
+        if not settings.lockers_enabled:
+            return {}
         fields = {"supervisor": bool(form.get("supervisor"))}
         for field in ("locker_number", "boot_size", "fit_test_date", "cartridge_date"):
             raw = str(form.get(field, "")).strip()
@@ -506,7 +521,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         return dates
 
     # --- stored copies of certificates ---------------------------------
-    @app.post("/staff/{staff_id}/files")
+    @app.post("/staff/{staff_id}/files", dependencies=[Depends(require_file_uploads)])
     async def staff_file_add(staff_id: int, request: Request, user: str = Depends(current_user)):
         if staff_repo.get(staff_id) is None:
             return _staff_error("That staff member is no longer on the roster.")
@@ -540,7 +555,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
             raise
         return RedirectResponse("/staff", status_code=303)
 
-    @app.get("/staff/{staff_id}/files/{file_id}")
+    @app.get("/staff/{staff_id}/files/{file_id}", dependencies=[Depends(require_file_uploads)])
     def staff_file_download(staff_id: int, file_id: int, user: str = Depends(current_user)):
         record = staff_repo.file(file_id)
         # The staff id has to match as well as the file id, so a guessed number
@@ -562,7 +577,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
             },
         )
 
-    @app.post("/staff/{staff_id}/files/{file_id}/remove")
+    @app.post("/staff/{staff_id}/files/{file_id}/remove", dependencies=[Depends(require_file_uploads)])
     def staff_file_remove(staff_id: int, file_id: int, user: str = Depends(current_user)):
         record = staff_repo.file(file_id)
         if record is not None and record.staff_id == staff_id:
@@ -637,11 +652,11 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
             stem="workplace-first-aiders",
         )
 
-    @app.get("/lockers.xlsx")
+    @app.get("/lockers.xlsx", dependencies=[Depends(require_lockers)])
     def export_lockers_excel(user: str = Depends(current_user)):
         return _download(build_lockers_workbook, "xlsx", _lockers(), stem="lockers")
 
-    @app.get("/lockers.pdf")
+    @app.get("/lockers.pdf", dependencies=[Depends(require_lockers)])
     def export_lockers_pdf(user: str = Depends(current_user)):
         return _download(build_lockers_pdf, "pdf", _lockers(), stem="lockers")
 

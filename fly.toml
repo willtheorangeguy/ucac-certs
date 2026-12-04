@@ -11,6 +11,8 @@ primary_region = "yyz"
   SCAN_HOUR = "6"
   REMINDER_HOUR = "7"
   SOCIETY_TRANSPORT = "worker"
+  ENABLE_FILE_UPLOADS = "true"
+  ENABLE_LOCKERS = "true"
 
 [mounts]
   source = "lss_data"

@@ -35,6 +35,15 @@ def _hour(env: dict[str, str], key: str, default: str) -> int:
     return hour
 
 
+def _feature_enabled(env: dict[str, str], key: str) -> bool:
+    value = env.get(key, "").strip().casefold()
+    if value in {"1", "true", "yes"}:
+        return True
+    if value in {"", "0", "false", "no"}:
+        return False
+    raise ConfigurationError(f"{key} must be 1, true, yes, 0, false, or no.")
+
+
 @dataclass(frozen=True)
 class Settings:
     database_path: Path
@@ -50,6 +59,8 @@ class Settings:
     society_transport: str = "firefox"
     worker_token: str | None = field(default=None, repr=False)
     warnings: tuple[str, ...] = field(default=())
+    file_uploads_enabled: bool = False
+    lockers_enabled: bool = False
 
     def is_manager(self, email: str) -> bool:
         return email.strip().casefold() in self.managers
@@ -106,4 +117,6 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
         warnings=tuple(warnings),
         society_transport=transport,
         worker_token=worker_token,
+        file_uploads_enabled=_feature_enabled(env, "ENABLE_FILE_UPLOADS"),
+        lockers_enabled=_feature_enabled(env, "ENABLE_LOCKERS"),
     )

@@ -32,6 +32,8 @@ Names are used verbatim — there is no prefix scheme.
 | `BASE_URL` | string | `http://127.0.0.1:8000` | Public origin. An `https` value is what marks the session cookie `Secure`. A trailing slash is stripped. |
 | `DATABASE_PATH` | path | `data/lss.sqlite3` | SQLite file. Parent directories are created on startup. |
 | `UPLOADS_PATH` | path | `uploads/` beside the database | Directory holding uploaded copies of certificates. Created on the first upload. |
+| `ENABLE_FILE_UPLOADS` | flag | `false` | Enables certificate copy uploads, downloads, and removal. |
+| `ENABLE_LOCKERS` | flag | `false` | Enables supervisor locker fields, the Lockers page and exports, and locker reminders. |
 | `SCAN_HOUR` | integer | `6` | Hour, 0–23, at which the Monday scan runs, in `America/Edmonton`. |
 | `REMINDER_HOUR` | integer | `7` | Hour, 0–23, at which the daily reminder pass runs, in `America/Edmonton`. |
 | `DISABLE_SCHEDULER` | flag | unset | Set to `1`, `true`, or `yes` to start the app without the background scheduler. |
@@ -39,6 +41,10 @@ Names are used verbatim — there is no prefix scheme.
 | `LOCAL_WORKER_TOKEN` | string | unset | Dedicated worker credential, at least 32 characters. Required for `worker` transport. Configure the same value in Fly secrets and the local worker's ignored `.env.worker`. This credential cannot sign in as a manager. |
 | `WORKER_BASE_URL` | URL | unset | Local worker only: the production application origin. Requires HTTPS, except for localhost development. |
 | `PORT` | integer | `8000` | Default for `--port`. The `--port` flag overrides it. |
+
+To enable either feature, set its flag to `true` in `.env` and restart the app. With
+Docker Compose, run `docker compose up -d` to apply the new environment. Disabling either
+feature preserves existing files, locker details, and reminder history.
 
 ### Validation
 

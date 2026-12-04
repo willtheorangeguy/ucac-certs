@@ -17,6 +17,21 @@ def test_the_hours_default_when_unset():
     assert (settings.scan_hour, settings.reminder_hour) == (6, 7)
 
 
+def test_optional_features_are_off_by_default_and_independently_enabled():
+    default = load_settings(_env())
+    assert not default.file_uploads_enabled and not default.lockers_enabled
+    uploads = load_settings(_env(ENABLE_FILE_UPLOADS=" Yes ", ENABLE_LOCKERS="0"))
+    assert uploads.file_uploads_enabled and not uploads.lockers_enabled
+    lockers = load_settings(_env(ENABLE_FILE_UPLOADS="false", ENABLE_LOCKERS="1"))
+    assert lockers.lockers_enabled and not lockers.file_uploads_enabled
+
+
+@pytest.mark.parametrize("key", ["ENABLE_FILE_UPLOADS", "ENABLE_LOCKERS"])
+def test_invalid_feature_flags_are_refused(key):
+    with pytest.raises(ConfigurationError, match=key):
+        load_settings(_env(**{key: "typo"}))
+
+
 @pytest.mark.parametrize("key", ["SCAN_HOUR", "REMINDER_HOUR"])
 @pytest.mark.parametrize("value", ["24", "99", "-1"])
 def test_an_hour_outside_the_clock_is_refused(key, value):

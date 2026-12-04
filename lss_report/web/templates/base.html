@@ -76,7 +76,9 @@
 <header>
   <a href="/" {% if page=='dashboard' %}class="active"{% endif %}>Overview</a>
   <a href="/staff" {% if page=='staff' %}class="active"{% endif %}>Staff</a>
+  {% if lockers_enabled %}
   <a href="/lockers" {% if page=='lockers' %}class="active"{% endif %}>Lockers</a>
+  {% endif %}
   <a href="/reminders" {% if page=='reminders' %}class="active"{% endif %}>Reminders</a>
   <a href="/diagnostics" {% if page=='diagnostics' %}class="active"{% endif %}>Diagnostics</a>
   <span class="spacer">{{ user }}</span>

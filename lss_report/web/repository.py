@@ -429,8 +429,9 @@ def _audit(connection, actor: str, action: str, target: str | None, detail: str 
 
 
 class ScanRepository:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, *, include_lockers: bool = True) -> None:
         self.db = database
+        self.include_lockers = include_lockers
 
     def start(self, *, triggered_by: str) -> int:
         with self.db.write() as connection:
@@ -566,6 +567,8 @@ class ScanRepository:
                         "email": staff["email"],
                     }
                 )
+        if not self.include_lockers:
+            return rows
         for row in staff_by_id.values():
             member = _staff(row)
             if not member.supervisor:
@@ -626,8 +629,10 @@ class ScanRepository:
             for row in self.db.query(
                 "SELECT n.sent_at, n.column_code, n.expiry_date, n.threshold, n.channel,"
                 " s.name, s.society_name, s.email FROM notification_log n"
-                " JOIN staff s ON s.id = n.staff_id ORDER BY n.sent_at DESC LIMIT ?",
-                (limit,),
+                " JOIN staff s ON s.id = n.staff_id"
+                " WHERE (? OR n.column_code NOT IN ('Fit test', 'Cartridge'))"
+                " ORDER BY n.sent_at DESC LIMIT ?",
+                (self.include_lockers, limit),
             )
         ]
 

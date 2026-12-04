@@ -12,6 +12,8 @@ def settings(tmp_path) -> Settings:
         session_secret="x" * 40,
         base_url="http://testserver",
         managers=("manager@example.org",),
+        file_uploads_enabled=True,
+        lockers_enabled=True,
     )
 
 

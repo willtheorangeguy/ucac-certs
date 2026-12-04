@@ -62,6 +62,7 @@ immediately, on the dashboard, the exports, and the reminder schedule alike.
 
 ### Supervisor lockers
 
+Set `ENABLE_LOCKERS=true` in `.env` and restart the app to enable locker tracking.
 Select **Supervisor** in the staff add or edit form to include that member on the
 **Lockers** tab. The form has three sections: staff details, lifeguarding certification
 dates, and locker information. Enter the locker number, mask fit test date, cartridge
@@ -152,6 +153,7 @@ never replaces the preferred name. Select **Use this** in **Society Name** to ad
 spelling explicitly. Editing the preferred name updates displayed and exported rows
 immediately, including reports built from an earlier scan.
 
+Set `ENABLE_FILE_UPLOADS=true` in `.env` and restart the app to enable certificate copies.
 The file button on a row holds scanned or photographed copies of that person's
 certificates — a PDF or an image, up to 10 MB each. An upload is checked by its own leading
 bytes rather than its name, stored on disk beside the database under a generated name, and
