@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 # former, which is not an instance of the latter.
 from starlette.datastructures import UploadFile
 
-from ..awards import COLUMNS, CPR_C, FIRST_AID, add_years
+from ..awards import COLUMNS, CPR_C, DASHBOARD_COLUMNS, FIRST_AID, add_years
 from ..excel import build_first_aiders_workbook, build_lockers_workbook, build_workbook
 from ..grid import EXPIRY_WARNING_DAYS, Grid, status_for
 from ..lockers import LockerExpiry, LockerReport, LockerRow
@@ -274,6 +274,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
             request,
             "dashboard.html",
             user=user,
+            columns=DASHBOARD_COLUMNS,
             rows=rows,
             latest=scan_repo.latest(),
             running=runner.running,

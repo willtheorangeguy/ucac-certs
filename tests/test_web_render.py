@@ -1,16 +1,19 @@
 """Render the pages against stored scan data. Template errors only surface at runtime."""
 
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from lss_report.awards import NATIONAL_LIFEGUARD, OXYGEN, SWIM_INSTRUCTOR, add_years
+from lss_report.awards import COLUMNS, NATIONAL_LIFEGUARD, OXYGEN, SWIM_INSTRUCTOR, add_years
 from lss_report.grid import build_grid
 from lss_report.models import Certification, MemberRecord, ReportData
+from lss_report.scraper import parse_member_page
 from lss_report.web.app import create_app
 from lss_report.web.auth import SESSION_COOKIE, Auth
 from lss_report.web.repository import ScanRepository, StaffRepository
+from lss_report.web.scans import run_scan
 
 # The reminder pages compare stored expiries against the real clock, so the fixture
 # scan has to be dated relative to today rather than pinned to a date that goes stale.
@@ -70,6 +73,46 @@ def test_dashboard_renders_colours_the_away_split_and_the_error_row(client):
     assert "Member ID was not found." in response.text
     assert "#FF6565" in response.text  # expired
     assert "#FFD13F" in response.text  # expiring
+
+
+def test_scanned_instructor_awards_appear_only_on_the_dashboard(client, populated, monkeypatch):
+    from bs4 import BeautifulSoup
+
+    template = (Path(__file__).parent / "fixtures" / "member.html").read_text(encoding="utf-8")
+
+    class Society:
+        def fetch(self, staff):
+            return parse_member_page(
+                template.replace("Example Staff Member", staff.name)
+                .replace("ABC123", staff.member_code)
+                .replace("National Lifeguard - Pool Recert", "National Lifeguard Instructor Recert")
+                .replace("Lifesaving CPR Instructor/Examiner", "Lifesaving First Aid Instructor/Examiner"),
+                staff,
+            )
+
+    scans = ScanRepository(populated)
+    run_scan(StaffRepository(populated), scans, triggered_by="test", client=Society())
+    page = BeautifulSoup(client.get("/").text, "html.parser")
+    headers = [th.get_text(strip=True) for th in page.select("thead th")]
+    cells = [td.get_text(strip=True) for td in page.select("tbody tr:first-child td")]
+    chart_row = dict(zip(headers, cells, strict=True))
+    assert chart_row["NLI"] == "2027-09-14"
+    assert chart_row["FAI"] == "2027-08-22"
+    assert chart_row["NL"] == "2025-09-10"
+
+    for expiry in (date(2027, 9, 14), date(2027, 8, 22)):
+        due = scans.due(scans.latest_complete_id(), (7,), expiry - timedelta(days=7))
+        assert {row["column_code"] for row in due}.isdisjoint({"NLI", "FAI"})
+
+    def check_grid(grid, path):
+        assert grid.rows
+        assert all(tuple(cell.column for cell in row.cells) == COLUMNS for row in grid.rows)
+        path.write_bytes(b"test export")
+
+    monkeypatch.setattr("lss_report.web.app.build_workbook", check_grid)
+    monkeypatch.setattr("lss_report.web.app.build_pdf", check_grid)
+    assert client.get("/export.xlsx").status_code == 200
+    assert client.get("/export.pdf").status_code == 200
 
 
 def test_staff_page_renders(client):

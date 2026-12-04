@@ -7,6 +7,7 @@ import time
 from fastapi.testclient import TestClient
 import pytest
 
+from lss_report.awards import DASHBOARD_COLUMNS
 from lss_report.models import StaffMember
 from lss_report.scraper import UpstreamError
 from lss_report.web.app import create_app
@@ -128,7 +129,8 @@ def test_actual_button_flow_stores_worker_result(service, database):
     app.state.runner._thread.join(timeout=3)
     repo = ScanRepository(database)
     assert repo.latest()["status"] == "complete"
-    assert len(database.query("SELECT * FROM scan_result")) == 6
+    stored = database.query("SELECT column_code FROM scan_result ORDER BY id")
+    assert [row["column_code"] for row in stored] == [column.code for column in DASHBOARD_COLUMNS]
     assert database.query("SELECT * FROM worker_job") == []
 
 

@@ -70,9 +70,9 @@ def _best(certifications: list[Certification], column: CertColumn) -> Certificat
     return max(candidates, key=lambda cert: (not cert.provisional, cert.expiry_date))
 
 
-def _row(record: MemberRecord, as_of: date) -> MemberRow:
+def _row(record: MemberRecord, as_of: date, columns: tuple[CertColumn, ...]) -> MemberRow:
     cells = []
-    for column in COLUMNS:
+    for column in columns:
         cert = None if record.error else _best(record.certifications, column)
         cells.append(
             GridCell(
@@ -95,7 +95,7 @@ def _row(record: MemberRecord, as_of: date) -> MemberRow:
     )
 
 
-def build_grid(report: ReportData) -> Grid:
+def build_grid(report: ReportData, *, columns: tuple[CertColumn, ...] = COLUMNS) -> Grid:
     as_of = report.as_of
     unmapped: list[str] = []
     disagreements: list[str] = []
@@ -117,7 +117,7 @@ def build_grid(report: ReportData) -> Grid:
                 )
 
     rows = sorted(
-        (_row(record, as_of) for record in report.records),
+        (_row(record, as_of, columns) for record in report.records),
         key=lambda row: (row.away, row.name.casefold()),
     )
     return Grid(

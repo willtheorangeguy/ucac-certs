@@ -5,8 +5,10 @@ import pytest
 from lss_report.awards import (
     CPR_C,
     FIRST_AID,
+    FIRST_AID_INSTRUCTOR,
     LIFESAVING_INSTRUCTOR,
     NATIONAL_LIFEGUARD,
+    NATIONAL_LIFEGUARD_INSTRUCTOR,
     OXYGEN,
     SWIM_INSTRUCTOR,
     add_years,
@@ -21,12 +23,16 @@ from lss_report.awards import (
         ("National Lifeguard - Pool", ((NATIONAL_LIFEGUARD, False),)),
         ("National Lifeguard - Pool Recert", ((NATIONAL_LIFEGUARD, False),)),
         ("National Lifeguard - Waterfront", ((NATIONAL_LIFEGUARD, False),)),
+        ("National Lifeguard Instructor", ((NATIONAL_LIFEGUARD_INSTRUCTOR, False),)),
+        ("National Lifeguard Instructor Course", ((NATIONAL_LIFEGUARD_INSTRUCTOR, False),)),
+        ("National Lifeguard Instructor Recert", ((NATIONAL_LIFEGUARD_INSTRUCTOR, False),)),
         ("City of Calgary Staff NL Recert", ((NATIONAL_LIFEGUARD, False),)),
         ("Swim Instructor", ((SWIM_INSTRUCTOR, False),)),
         ("Swim Instructor Recert", ((SWIM_INSTRUCTOR, False),)),
         ("Lifesaving Instructor/Examiner", ((LIFESAVING_INSTRUCTOR, False),)),
         ("O2 Administration", ((OXYGEN, False),)),
         ("Standard First Aid", ((FIRST_AID, False),)),
+        ("Lifesaving First Aid Instructor/Examiner", ((FIRST_AID_INSTRUCTOR, False),)),
     ],
 )
 def test_tracked_awards_map_to_columns(title, expected):
@@ -68,7 +74,7 @@ def test_a_lower_cpr_level_is_not_read_as_level_c():
     "title",
     [
         "Lifesaving CPR Instructor/Examiner",
-        "National Lifeguard Instructor",
+        "National Lifeguard Instructor Update",
         "2023 National Lifeguard Update",
         "Lifesaving Inst Leadership Update 11",
         "SwimAbilities Instructor",

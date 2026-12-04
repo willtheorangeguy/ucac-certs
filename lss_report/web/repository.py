@@ -5,13 +5,14 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from ..awards import COLUMNS_BY_CODE, add_years, expiry_for
+from ..awards import COLUMNS_BY_CODE, DASHBOARD_ONLY_COLUMNS, add_years, expiry_for
 from ..config import ConfigurationError, load_staff_file
 from ..grid import Grid, MemberRow, status_for
 from ..models import CellStatus, StaffMember
 from .db import Database
 
 MANUAL_SOURCE = "Manual entry"
+DASHBOARD_ONLY_CODES = {column.code for column in DASHBOARD_ONLY_COLUMNS}
 CRC_VALIDITY_YEARS = 3
 
 
@@ -591,7 +592,7 @@ class ScanRepository:
             if staff is None or staff["first_aid_instructor"]:
                 continue
             for cell in cells.values():
-                if not cell["expiry_date"]:
+                if not cell["expiry_date"] or cell["column_code"] in DASHBOARD_ONLY_CODES:
                     continue
                 rows.append(
                     {
