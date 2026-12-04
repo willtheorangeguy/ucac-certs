@@ -19,6 +19,8 @@ LIFESAVING_INSTRUCTOR = CertColumn("LSI", "Lifesaving Instructor", 2)
 FIRST_AID = CertColumn("FA", "Standard First Aid", 2)
 CPR_C = CertColumn("CPR-C", "CPR Level C", 1)
 OXYGEN = CertColumn("O2", "O2 Administration", 2)
+NATIONAL_LIFEGUARD_INSTRUCTOR = CertColumn("NLI", "National Lifeguard Instructor", 2)
+FIRST_AID_INSTRUCTOR = CertColumn("FAI", "Lifesaving First Aid Instructor/Examiner", 2)
 
 COLUMNS: tuple[CertColumn, ...] = (
     NATIONAL_LIFEGUARD,
@@ -28,6 +30,9 @@ COLUMNS: tuple[CertColumn, ...] = (
     CPR_C,
     OXYGEN,
 )
+
+DASHBOARD_ONLY_COLUMNS = (NATIONAL_LIFEGUARD_INSTRUCTOR, FIRST_AID_INSTRUCTOR)
+DASHBOARD_COLUMNS = (*COLUMNS, *DASHBOARD_ONLY_COLUMNS)
 
 COLUMNS_BY_CODE: dict[str, CertColumn] = {column.code: column for column in COLUMNS}
 
@@ -45,7 +50,8 @@ _CPR_C = r"\bcpr\s*[-/]?\s*(?:aed\s*[-/]?\s*)?(?:level\s*)?c\b"
 # that column only as a side effect, so a purpose-issued award should outrank it.
 _RULES: tuple[tuple[str, tuple[tuple[CertColumn, bool], ...]], ...] = (
     (r"\b(update|clinic|conference|proficiency|activation|auditor|official)\b", ()),
-    (r"^national lifeguard instructor", ()),
+    (r"^national lifeguard instructor\b", ((NATIONAL_LIFEGUARD_INSTRUCTOR, False),)),
+    (r"^lifesaving first aid instructor\b", ((FIRST_AID_INSTRUCTOR, False),)),
     (r"^lifesaving cpr (instructor|examiner)", ()),
     (r"^swim instructor\b", ((SWIM_INSTRUCTOR, False),)),
     (r"^lifesaving instructor\b", ((LIFESAVING_INSTRUCTOR, False),)),

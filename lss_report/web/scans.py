@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from ..awards import CertColumn
+from ..awards import DASHBOARD_COLUMNS, CertColumn
 from ..grid import Grid, build_grid
 from ..models import MemberRecord, ReportData, StaffMember
 from ..redcross import RedCrossClient, certifications_from, last_name_for
@@ -193,7 +193,10 @@ def run_scan(
     if [identity(member) for member in roster] != [identity(member) for member in current_roster]:
         scan_repo.fail(scan_id, "The roster changed during the scan. Run it again to collect current records.")
         return None
-    grid = build_grid(ReportData(generated_at=datetime.now(TIMEZONE), records=records))
+    grid = build_grid(
+        ReportData(generated_at=datetime.now(TIMEZONE), records=records),
+        columns=DASHBOARD_COLUMNS,
+    )
     scan_repo.store(scan_id, grid, {member.member_code: member.id for member in roster})
 
     # Record the Society's spelling so the roster screen can offer to adopt it.
