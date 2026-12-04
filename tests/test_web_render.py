@@ -155,18 +155,21 @@ def test_first_aid_instructors_appear_only_on_the_certification_chart(client, po
     from bs4 import BeautifulSoup
 
     staff = StaffRepository(populated)
-    staff.update(1, actor="test", first_aid_instructor=True)
+    staff.update(1, actor="test", first_aid_instructor=True, crc_date="2024-02-29")
     staff.set_manual_cert(1, "FA", TODAY, actor="test")
     staff.add(name="New Instructor", email="instructor@example.org", member_code="",
               first_aid_instructor=True)
     names = {"Robin Rivers", "New Instructor"}
 
     page = BeautifulSoup(client.get("/").text, "html.parser")
+    assert [th.get_text(strip=True) for th in page.select("thead th")][-2:] == ["CRC", "LS#"]
     chart = {cells[0].get_text(strip=True): cells for row in page.select("tbody tr")
              if (cells := row.find_all("td"))}
     for name in names:
         assert name in chart
-        assert all(not cell.get_text(strip=True) for cell in chart[name][1:-1])
+        assert all(not cell.get_text(strip=True) for cell in chart[name][1:-2])
+    assert chart["Robin Rivers"][-2].get_text(strip=True) == "2027-02-28"
+    assert chart["New Instructor"][-2].get_text(strip=True) == ""
 
     def capture_grid(grid, path):
         exported_rows.extend(grid.rows)
@@ -185,6 +188,7 @@ def test_first_aid_instructors_appear_only_on_the_certification_chart(client, po
         assert "Sam Summers" in {row.name for row in exported_rows}
         assert set(instructors) == (names if include_instructors else set())
         assert all(cell.expiry_date is None for row in instructors.values() for cell in row.cells)
+        assert all(cell.column.code != "CRC" for row in exported_rows for cell in row.cells)
 
 
 def test_a_manual_date_fills_a_cell_the_scan_left_empty(client, populated):

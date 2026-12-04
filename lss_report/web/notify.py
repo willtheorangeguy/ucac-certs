@@ -14,6 +14,11 @@ from .settings import Settings
 logger = logging.getLogger(__name__)
 
 RESEND_ENDPOINT = "https://api.resend.com/emails"
+RENEWAL_DETAILS = {
+    "CRC": ("criminal record check", "arrange an updated criminal record check"),
+    "Fit test": ("mask fit test", "book a new fit test"),
+    "Cartridge": ("respirator cartridge", "arrange a replacement cartridge"),
+}
 
 
 class DeliveryError(RuntimeError):
@@ -75,9 +80,8 @@ class EmailChannel:
 
 def reminder_text(name: str, column_code: str, expiry: date, days: int) -> str:
     when = "expires today" if days == 0 else f"expires in {days} days"
-    if column_code in ("Fit test", "Cartridge"):
-        item = "mask fit test" if column_code == "Fit test" else "respirator cartridge"
-        action = "book a new fit test" if column_code == "Fit test" else "arrange a replacement cartridge"
+    if column_code in RENEWAL_DETAILS:
+        item, action = RENEWAL_DETAILS[column_code]
         return (
             f"Hi {name.split()[0]}, your {item} {when} (on {expiry.isoformat()}). "
             f"Please {action} with the Aquatic Centre."
@@ -125,7 +129,11 @@ class Reminders:
         for entry in due:
             name = entry["name"]
             expiry = date.fromisoformat(entry["expiry_date"])
-            body = reminder_text(name, entry["column_code"], expiry, entry["threshold"])
+            code = entry["column_code"]
+            body = reminder_text(name, code, expiry, entry["threshold"])
+            subject_item = "Criminal record check" if code == "CRC" else code
+            if code not in RENEWAL_DETAILS:
+                subject_item += " certification"
             for channel in self.channels:
                 target = self._target(entry, channel)
                 if target is None or not channel.available():
@@ -134,7 +142,7 @@ class Reminders:
                     continue
                 record = {
                     "staff": name,
-                    "column": entry["column_code"],
+                    "column": code,
                     "expiry": entry["expiry_date"],
                     "days": entry["threshold"],
                     "channel": channel.name,
@@ -148,11 +156,7 @@ class Reminders:
                     channel.send(
                         Message(
                             to=target,
-                            subject=(
-                                f"{entry['column_code']} expires {entry['expiry_date']}"
-                                if entry["column_code"] in ("Fit test", "Cartridge")
-                                else f"{entry['column_code']} certification expires {entry['expiry_date']}"
-                            ),
+                            subject=f"{subject_item} expires {expiry.isoformat()}",
                             body=body,
                         )
                     )

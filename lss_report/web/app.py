@@ -20,7 +20,7 @@ from starlette.datastructures import UploadFile
 
 from ..awards import COLUMNS, CPR_C, FIRST_AID, add_years
 from ..excel import build_first_aiders_workbook, build_lockers_workbook, build_workbook
-from ..grid import EXPIRY_WARNING_DAYS, Grid
+from ..grid import EXPIRY_WARNING_DAYS, Grid, status_for
 from ..lockers import LockerExpiry, LockerReport, LockerRow
 from ..models import CellStatus
 from ..pdf import build_first_aiders_pdf, build_lockers_pdf, build_pdf
@@ -37,6 +37,7 @@ from .files import (
 )
 from .notify import EmailChannel, Message, Reminders
 from .repository import (
+    CRC_VALIDITY_YEARS,
     DuplicateMemberCode,
     ScanRepository,
     StaffRepository,
@@ -56,7 +57,9 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     settings = settings or load_settings()
     database = database or Database(settings.database_path)
     staff_repo = StaffRepository(database)
-    scan_repo = ScanRepository(database, include_lockers=settings.lockers_enabled)
+    scan_repo = ScanRepository(
+        database, include_lockers=settings.lockers_enabled, include_crc=settings.crc_enabled
+    )
     auth = Auth(database, settings)
     worker_queue = WorkerQueue(database) if settings.society_transport == "worker" else None
     runner = ScanRunner(staff_repo, scan_repo, remote_queue=worker_queue)
@@ -167,6 +170,8 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
                 "max_upload_mb": MAX_BYTES // (1024 * 1024),
                 "file_uploads_enabled": settings.file_uploads_enabled,
                 "lockers_enabled": settings.lockers_enabled,
+                "crc_enabled": settings.crc_enabled,
+                "crc_validity_years": CRC_VALIDITY_YEARS,
                 **context,
             },
         )
@@ -249,7 +254,23 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     def dashboard(request: Request, user: str = Depends(current_user)):
         scan_id = scan_repo.latest_complete_id()
         today = datetime.now(TIMEZONE).date()
-        rows = rows_from_scan(database, scan_id, today) if scan_id else []
+        if scan_id is None:
+            rows = []
+            if settings.crc_enabled:
+                rows = [
+                    {"staff": member, "cells": {}, "error": None}
+                    for member in staff_repo.active()
+                    if member.crc_date
+                ]
+        else:
+            rows = rows_from_scan(database, scan_id, today)
+        if settings.crc_enabled:
+            for row in rows:
+                expiry = row["staff"].crc_expiry
+                row["crc"] = (
+                    {"expiry_date": expiry.isoformat(), "status": status_for(expiry, today)}
+                    if expiry else None
+                )
         return render(
             request,
             "dashboard.html",
@@ -324,11 +345,16 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         email = str(form.get("email", "")).strip()
         if not name:
             return _staff_error("A name is required.")
+        try:
+            crc_date = _crc_date(form) if settings.crc_enabled else None
+        except ValueError as exc:
+            return _staff_error(str(exc))
         if form.get("first_aid_instructor"):
             if not _valid_instructor_email(email):
                 return _staff_error("A valid email address is required for First Aid Instructors.")
             staff_repo.add(
-                name=name, email=email, member_code="", first_aid_instructor=True, actor=user
+                name=name, email=email, member_code="", first_aid_instructor=True,
+                crc_date=crc_date, actor=user,
             )
             return RedirectResponse("/staff", status_code=303)
 
@@ -387,6 +413,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
                 red_cross_number=red_cross_fa,
                 red_cross_cpr_number=red_cross_cpr,
                 away=bool(form.get("away")),
+                crc_date=crc_date,
                 **lockers,
                 actor=user,
             )
@@ -404,13 +431,20 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         form = await request.form()
         name = " ".join(str(form.get("name", "")).split())
         email = str(form.get("email", "")).strip()
+        try:
+            crc_change = (
+                {"crc_date": _crc_date(form)} if settings.crc_enabled and "crc_date" in form else {}
+            )
+        except ValueError as exc:
+            return _staff_error(str(exc))
         if form.get("first_aid_instructor"):
             if not name:
                 return _staff_error("A name is required.")
             if not _valid_instructor_email(email):
                 return _staff_error("A valid email address is required for First Aid Instructors.")
             staff_repo.update(
-                staff_id, actor=user, name=name, email=email, first_aid_instructor=True
+                staff_id, actor=user, name=name, email=email, first_aid_instructor=True,
+                **crc_change,
             )
             return RedirectResponse("/staff", status_code=303)
 
@@ -442,6 +476,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
 
         changes = {
             **lockers,
+            **crc_change,
             "name": name,
             "email": email or None,
             "first_aid_instructor": False,
@@ -490,6 +525,17 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
 
     def _valid_instructor_email(email: str) -> bool:
         return re.fullmatch(r"[^\s@]+@[^\s@]+", email) is not None
+
+    def _crc_date(form) -> str | None:
+        raw = str(form.get("crc_date", "")).strip()
+        if not raw:
+            return None
+        try:
+            checked_on = date.fromisoformat(raw)
+            add_years(checked_on, CRC_VALIDITY_YEARS)
+        except ValueError:
+            raise ValueError("CRC date must be a real date with a valid expiry.") from None
+        return checked_on.isoformat()
 
     def _locker_fields(form) -> dict:
         if not settings.lockers_enabled:

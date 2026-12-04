@@ -123,6 +123,66 @@ def test_first_aid_instructors_only_need_contact_details(signed_in, database, mo
     assert edit.select_one('input[name="email"]').has_attr("required")
 
 
+@pytest.mark.parametrize("instructor", [False, True])
+def test_crc_is_optional_and_can_be_saved_or_cleared(signed_in, database, monkeypatch, instructor):
+    from bs4 import BeautifulSoup
+
+    calls = []
+
+    def verify(code, name, **kwargs):
+        calls.append(code)
+        return Verification(ok=True, society_name=name)
+
+    monkeypatch.setattr("lss_report.web.app.verify_member_code", verify)
+    form = {"name": "Robin Rivers", "email": "robin@example.org"}
+    form.update({"first_aid_instructor": "true"} if instructor else {"member_code": "RRV001"})
+    assert signed_in.post("/staff", data=form).headers["location"] == "/staff"
+    roster = StaffRepository(database)
+    [member] = roster.active()
+    assert member.crc_date is None
+
+    edit_url = f"/staff/{member.id}/edit"
+    assert signed_in.post(edit_url, data={**form, "crc_date": "2024-02-29"}).headers["location"] == "/staff"
+    assert roster.get(member.id).crc_date == "2024-02-29"
+    overview = BeautifulSoup(signed_in.get("/").text, "html.parser")
+    assert [th.get_text(strip=True) for th in overview.select("thead th")][-2:] == ["CRC", "LS#"]
+    assert overview.select_one("tbody tr").find_all("td")[-2].get_text(strip=True) == "2027-02-28"
+
+    page = BeautifulSoup(signed_in.get("/staff").text, "html.parser")
+    for dialog_id in ("add-staff", f"edit-{member.id}"):
+        dialog = page.select_one(f"#{dialog_id}")
+        assert dialog.find_all("h3")[-1].get_text(strip=True) == "Criminal Record Check"
+        check = dialog.select_one('input[name="crc_date"]')
+        assert check["value"] == ("" if dialog_id == "add-staff" else "2024-02-29")
+        assert not check.has_attr("required")
+        assert not check.find_parent("fieldset")
+
+    for invalid in ("2026-02-30", "9999-01-01"):
+        assert "CRC%20date" in signed_in.post(edit_url, data={**form, "crc_date": invalid}).headers["location"]
+        assert roster.get(member.id).crc_date == "2024-02-29"
+    assert signed_in.post(edit_url, data=form).headers["location"] == "/staff"
+    assert roster.get(member.id).crc_date == "2024-02-29"
+    assert signed_in.post(edit_url, data={**form, "crc_date": ""}).headers["location"] == "/staff"
+    assert roster.get(member.id).crc_date is None
+    assert calls == ([] if instructor else ["RRV001"])
+
+
+def test_disabling_crc_hides_it_and_preserves_the_saved_date(database, settings):
+    from dataclasses import replace
+
+    roster = StaffRepository(database)
+    member = roster.add(name="Robin Rivers", member_code="RRV001", crc_date="2024-02-29")
+    config = replace(settings, crc_enabled=False)
+    app = create_app(config, database)
+    with TestClient(app, follow_redirects=False) as client:
+        client.cookies.set(SESSION_COOKIE, Auth(database, config).create_session("manager@example.org"))
+        assert "Criminal Record Check" not in client.get("/staff").text
+        assert "2027-02-28" not in client.get("/").text
+        response = client.post(f"/staff/{member.id}/edit", data={"crc_date": "2025-06-01"})
+        assert response.headers["location"] == "/staff"
+    assert roster.get(member.id).crc_date == "2024-02-29"
+
+
 def test_adding_staff_verifies_and_saves_a_second_member_id(
     signed_in, database, monkeypatch
 ):

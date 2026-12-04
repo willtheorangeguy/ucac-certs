@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS staff (
     red_cross_cpr_number TEXT,
     supervisor    INTEGER NOT NULL DEFAULT 0,
     first_aid_instructor INTEGER NOT NULL DEFAULT 0,
+    crc_date      TEXT,
     locker_number TEXT,
     fit_test_date TEXT,
     cartridge_date TEXT,

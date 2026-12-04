@@ -14,6 +14,7 @@ def settings(tmp_path) -> Settings:
         managers=("manager@example.org",),
         file_uploads_enabled=True,
         lockers_enabled=True,
+        crc_enabled=True,
     )
 
 

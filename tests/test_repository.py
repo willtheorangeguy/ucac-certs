@@ -190,6 +190,7 @@ def test_a_database_predating_the_red_cross_column_gains_it(tmp_path):
         assert StaffRepository(database).active()[0].boot_size is None
         roster = StaffRepository(database)
         assert roster.active()[0].first_aid_instructor is False
+        assert roster.active()[0].crc_date is None
         roster.add(name="Instructor One", member_code="", first_aid_instructor=True)
         roster.add(name="Instructor Two", member_code="", first_aid_instructor=True)
     finally:

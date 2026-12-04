@@ -12,6 +12,7 @@ from ..models import CellStatus, StaffMember
 from .db import Database
 
 MANUAL_SOURCE = "Manual entry"
+CRC_VALIDITY_YEARS = 3
 
 
 def _now() -> str:
@@ -37,6 +38,11 @@ class Staff:
     cartridge_date: str | None = None
     boot_size: str | None = None
     first_aid_instructor: bool = False
+    crc_date: str | None = None
+
+    @property
+    def crc_expiry(self) -> date | None:
+        return add_years(date.fromisoformat(self.crc_date), CRC_VALIDITY_YEARS) if self.crc_date else None
 
     @property
     def fit_test_expiry(self) -> date | None:
@@ -80,6 +86,7 @@ def _staff(row) -> Staff:
         away=bool(row["away"]),
         supervisor=bool(row["supervisor"]),
         first_aid_instructor=bool(row["first_aid_instructor"]),
+        crc_date=row["crc_date"],
         locker_number=row["locker_number"],
         fit_test_date=row["fit_test_date"],
         cartridge_date=row["cartridge_date"],
@@ -160,6 +167,7 @@ class StaffRepository:
         fit_test_date: str | None = None,
         cartridge_date: str | None = None,
         boot_size: str | None = None,
+        crc_date: str | None = None,
         actor: str = "system",
     ) -> Staff:
         member_code = member_code.strip().upper()
@@ -170,8 +178,8 @@ class StaffRepository:
             cursor = connection.execute(
                 "INSERT INTO staff (name, society_name, member_code, member_code_2, email, phone,"
                 " red_cross_number, red_cross_cpr_number, away, supervisor, locker_number,"
-                " fit_test_date, cartridge_date, boot_size, created_at, first_aid_instructor)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " fit_test_date, cartridge_date, boot_size, created_at, first_aid_instructor, crc_date)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     name,
                     society_name,
@@ -189,6 +197,7 @@ class StaffRepository:
                     boot_size or None,
                     _now(),
                     int(first_aid_instructor),
+                    crc_date,
                 ),
             )
             staff_id = cursor.lastrowid
@@ -206,6 +215,7 @@ class StaffRepository:
             "away",
             "supervisor",
             "first_aid_instructor",
+            "crc_date",
             "locker_number",
             "fit_test_date",
             "cartridge_date",
@@ -429,9 +439,12 @@ def _audit(connection, actor: str, action: str, target: str | None, detail: str 
 
 
 class ScanRepository:
-    def __init__(self, database: Database, *, include_lockers: bool = True) -> None:
+    def __init__(
+        self, database: Database, *, include_lockers: bool = True, include_crc: bool = False
+    ) -> None:
         self.db = database
         self.include_lockers = include_lockers
+        self.include_crc = include_crc
 
     def start(self, *, triggered_by: str) -> int:
         with self.db.write() as connection:
@@ -538,20 +551,18 @@ class ScanRepository:
         )]
 
     def _reminder_rows(self, scan_id: int | None, as_of: date) -> list[dict]:
-        """Effective certification cells and supervisor locker dates with their staff.
+        """Effective certification, CRC, and supervisor locker dates with their staff.
 
         Manual and locker dates work without a scan and move reminders immediately.
         """
         staff_by_id = {
             row["id"]: row
-            for row in self.db.query(
-                "SELECT * FROM staff WHERE removed_at IS NULL AND first_aid_instructor = 0"
-            )
+            for row in self.db.query("SELECT * FROM staff WHERE removed_at IS NULL")
         }
         rows = []
         for staff_id, cells in effective_cells(self.db, scan_id, as_of).items():
             staff = staff_by_id.get(staff_id)
-            if staff is None:
+            if staff is None or staff["first_aid_instructor"]:
                 continue
             for cell in cells.values():
                 if not cell["expiry_date"]:
@@ -567,16 +578,17 @@ class ScanRepository:
                         "email": staff["email"],
                     }
                 )
-        if not self.include_lockers:
+        if not (self.include_crc or self.include_lockers):
             return rows
         for row in staff_by_id.values():
             member = _staff(row)
-            if not member.supervisor:
-                continue
-            for code, expiry in (
-                ("Fit test", member.fit_test_expiry),
-                ("Cartridge", member.cartridge_expiry),
-            ):
+            expiries = [("CRC", member.crc_expiry)] if self.include_crc else []
+            if self.include_lockers and member.supervisor and not member.first_aid_instructor:
+                expiries.extend((
+                    ("Fit test", member.fit_test_expiry),
+                    ("Cartridge", member.cartridge_expiry),
+                ))
+            for code, expiry in expiries:
                 if expiry is None:
                     continue
                 rows.append({
@@ -631,8 +643,9 @@ class ScanRepository:
                 " s.name, s.society_name, s.email FROM notification_log n"
                 " JOIN staff s ON s.id = n.staff_id"
                 " WHERE (? OR n.column_code NOT IN ('Fit test', 'Cartridge'))"
+                " AND (? OR n.column_code <> 'CRC')"
                 " ORDER BY n.sent_at DESC LIMIT ?",
-                (self.include_lockers, limit),
+                (self.include_lockers, self.include_crc, limit),
             )
         ]
 
