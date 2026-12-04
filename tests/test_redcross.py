@@ -114,3 +114,42 @@ def test_a_non_numeric_number_never_reaches_the_validator():
     with pytest.raises(UpstreamError):
         client.fetch("Tiu", "ABC123")
     assert session.urls == []
+
+
+@pytest.mark.parametrize("header", ["99999999", "Fri, 31 Dec 9999 23:59:59 GMT", "Infinity"])
+def test_long_retry_after_releases_lookup_without_sleep(header):
+    session = FakeSession([FakeResponse(429, headers={"Retry-After": header})])
+    waits = []
+    client = RedCrossClient(session=session, sleep=waits.append)
+    with pytest.raises(UpstreamError, match="longer retry delay"):
+        client.fetch("Test", "1234")
+    assert waits == []
+
+
+def test_lookup_budget_is_shared_across_retries(monkeypatch):
+    from lss_report import lookup
+    clock = iter([100, 110, 161])
+    monkeypatch.setattr(lookup.time, "monotonic", lambda: next(clock))
+    client = RedCrossClient(session=FakeSession([FakeResponse(429)]), sleep=lambda _: None)
+    with pytest.raises(UpstreamError, match="time limit"):
+        client.fetch("Test", "1234")
+
+
+def test_default_red_cross_transport_works_inside_browser_event_loop(monkeypatch):
+    import asyncio
+    import httpx
+    from lss_report import lookup
+
+    def fixture_response(request):
+        assert request.url.params["cn"] == "103575156"
+        return httpx.Response(200, text=VALID)
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr(lookup.httpx, "AsyncClient", lambda **kwargs: client_type(
+        transport=httpx.MockTransport(fixture_response), **kwargs
+    ))
+
+    async def run():
+        return RedCrossClient().fetch("Tiu", "103575156")
+
+    assert asyncio.run(run()).certificate_number == "103575156"

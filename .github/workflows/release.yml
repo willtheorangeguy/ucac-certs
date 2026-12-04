@@ -111,6 +111,7 @@ jobs:
 
           cd "$asset_dir"
           cp env.example .env
+          sed -i "s/^SESSION_SECRET=.*/SESSION_SECRET=$(openssl rand -hex 32)/;s|^BASE_URL=.*|BASE_URL=https://smoke.invalid|;s/^RESEND_API_KEY=.*/RESEND_API_KEY=smoke-only/" .env
           printf '\nDISABLE_SCHEDULER=1\n' >> .env
           cat > smoke.yml <<'EOF'
           services:

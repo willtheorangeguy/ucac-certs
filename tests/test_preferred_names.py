@@ -41,7 +41,7 @@ def named_staff(settings, database, monkeypatch):
             (member.id, expiry.isoformat(), generated.isoformat()),
         )
     app = create_app(settings, database)
-    with TestClient(app, follow_redirects=False) as client:
+    with TestClient(app, headers={"Origin": settings.base_url}, follow_redirects=False) as client:
         client.cookies.set(SESSION_COOKIE, Auth(database, settings).create_session("manager@example.org"))
         yield client, repo, member, scan_id
 

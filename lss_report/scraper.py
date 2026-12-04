@@ -5,22 +5,19 @@ import time
 import unicodedata
 from contextlib import contextmanager
 from datetime import datetime
-from email.utils import parsedate_to_datetime
 from typing import Callable, Protocol
 from urllib.parse import quote
 
+import httpx
 import requests
 from bs4 import BeautifulSoup, Tag
 
 from .awards import certification_date_from_expiry, columns_for, expiry_for
+from .lookup import LookupDeadline, LookupSession, UpstreamError, retry_wait
 from .models import Certification, MemberRecord, StaffMember
 
 BASE_URL = "https://www.lifesaving.org/member-services/find-a-member/member-info?member="
 DATE_FORMAT = "%b %d, %Y"
-
-
-class UpstreamError(RuntimeError):
-    pass
 
 
 class ParseError(UpstreamError):
@@ -175,7 +172,7 @@ class SocietyClient:
         timeout_seconds: float = 20,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        self.session = session or requests.Session()
+        self.session = session or LookupSession()
         self.delay_seconds = delay_seconds
         self.retries = retries
         self.timeout_seconds = timeout_seconds
@@ -186,8 +183,9 @@ class SocietyClient:
         )
 
     def fetch(self, staff: StaffMember) -> MemberRecord:
+        budget = LookupDeadline()
         if self._has_requested:
-            self.sleep(self.delay_seconds)
+            budget.pause(self.delay_seconds, self.sleep)
         self._has_requested = True
         url = BASE_URL + quote(staff.member_code, safe="")
 
@@ -195,13 +193,13 @@ class SocietyClient:
             try:
                 response = self.session.get(
                     url,
-                    timeout=self.timeout_seconds,
+                    timeout=min(self.timeout_seconds, budget.remaining()),
                     allow_redirects=False,
                 )
-            except requests.RequestException as exc:
+            except (requests.RequestException, httpx.RequestError, TimeoutError) as exc:
                 if attempt == self.retries:
                     raise UpstreamError("Unable to contact the Society website.") from exc
-                self.sleep(2**attempt)
+                budget.pause(retry_wait(None, attempt), self.sleep)
                 continue
 
             # Cloudflare documents this header as the reliable challenge signal.
@@ -229,16 +227,7 @@ class SocietyClient:
                     raise UpstreamError(
                         f"Society lookup failed after retries (HTTP {response.status_code})."
                     )
-                retry_after = response.headers.get("Retry-After")
-                try:
-                    wait = max(float(retry_after), 2**attempt) if retry_after else 2**attempt
-                except ValueError:
-                    try:
-                        retry_date = parsedate_to_datetime(retry_after)
-                        wait = max((retry_date - datetime.now(retry_date.tzinfo)).total_seconds(), 1)
-                    except (TypeError, ValueError):
-                        wait = 2**attempt
-                self.sleep(wait)
+                budget.pause(retry_wait(response.headers.get("Retry-After"), attempt), self.sleep)
                 continue
             if response.status_code != 200:
                 raise UpstreamError(f"Society lookup returned HTTP {response.status_code}.")

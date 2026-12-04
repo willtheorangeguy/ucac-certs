@@ -20,6 +20,16 @@ _BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
 FIRST_AIDER_COLUMNS = (FIRST_AID, CPR_C)
 
 
+def _save_report(workbook: Workbook, output_path: Path) -> None:
+    # All three reports contain values only, including text imported from providers.
+    for sheet in workbook.worksheets:
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.data_type in {"f", "e"}:
+                    cell.data_type = "s"
+    workbook.save(output_path)
+
+
 def _fill(hex_color: str) -> PatternFill:
     return PatternFill("solid", fgColor=hex_color)
 
@@ -140,7 +150,7 @@ def build_workbook(grid: Grid, output_path: Path) -> None:
     _write_diagnostics(workbook.create_sheet("Diagnostics"), grid)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    workbook.save(output_path)
+    _save_report(workbook, output_path)
 
 
 def build_first_aiders_workbook(grid: Grid, output_path: Path) -> None:
@@ -199,7 +209,7 @@ def build_first_aiders_workbook(grid: Grid, output_path: Path) -> None:
     sheet.column_dimensions["B"].width = 25
     sheet.column_dimensions["C"].width = 18
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    workbook.save(output_path)
+    _save_report(workbook, output_path)
 
 
 def build_lockers_workbook(report: LockerReport, output_path: Path) -> None:
@@ -260,4 +270,4 @@ def build_lockers_workbook(report: LockerReport, output_path: Path) -> None:
     for column, width in (("A", 32), ("B", 18), ("C", 24), ("D", 24), ("E", 14)):
         sheet.column_dimensions[column].width = width
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    workbook.save(output_path)
+    _save_report(workbook, output_path)

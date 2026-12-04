@@ -82,14 +82,10 @@ docker build -t ucac-certs .
 ```
 
 ```bash
-docker run --rm -p 8000:8000 \
-  -v ucac-certs-data:/data \
-  -e SESSION_SECRET=replace-with-at-least-32-random-characters \
-  -e MANAGER_EMAILS=manager@example.org \
-  -e BASE_URL=http://127.0.0.1:8000 \
-  ucac-certs
+docker run --rm -p 127.0.0.1:8000:8000 --env-file .env -v ucac-certs-data:/data ucac-certs
 ```
 
+Configure the production mail settings and an HTTPS reverse proxy for this container.
 The container starts as root only long enough to take ownership of the mounted volume,
 then drops to the `app` user before running the server. Fly.io mounts volumes root-owned,
 which is why that step exists.

@@ -2,8 +2,9 @@ PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS staff (
-    id            INTEGER PRIMARY KEY,
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
     name          TEXT NOT NULL,
+    revision      INTEGER NOT NULL DEFAULT 1,
     society_name  TEXT,
     member_code   TEXT NOT NULL,
     -- Some staff have certifications split across two Society profiles.
@@ -51,7 +52,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS manual_cert_once ON manual_cert (staff_id, col
 -- holds what the manager needs to see -- their own file name, its kind and size --
 -- and who put it there.
 CREATE TABLE IF NOT EXISTS certificate_file (
-    id           INTEGER PRIMARY KEY,
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
     staff_id     INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
     filename     TEXT NOT NULL,
     stored_name  TEXT NOT NULL UNIQUE,
@@ -112,6 +113,7 @@ CREATE TABLE IF NOT EXISTS scan_note (
 CREATE TABLE IF NOT EXISTS login_token (
     id         INTEGER PRIMARY KEY,
     token_hash TEXT NOT NULL UNIQUE,
+    last_sent_at TEXT,
     email      TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     used_at    TEXT,
@@ -151,3 +153,16 @@ CREATE TABLE IF NOT EXISTS audit (
     detail     TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS manager_session (
+    digest TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+-- Commit file cleanup alongside the metadata change so a restart can finish it.
+CREATE TABLE IF NOT EXISTS pending_file_delete (stored_name TEXT PRIMARY KEY);
+CREATE TRIGGER IF NOT EXISTS enqueue_file_delete AFTER DELETE ON certificate_file
+BEGIN
+    INSERT OR IGNORE INTO pending_file_delete(stored_name) VALUES (OLD.stored_name);
+END;

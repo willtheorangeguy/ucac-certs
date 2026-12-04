@@ -52,7 +52,7 @@ class EmailChannel:
 
     def send(self, message: Message) -> None:
         if not self.available():
-            if self.settings.is_local:
+            if self.settings.dev_log_codes:
                 # Local development: printing the body is how you get a sign-in code.
                 logger.warning("Email not configured; would send to %s: %s", message.to, message.body)
             else:

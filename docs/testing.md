@@ -110,14 +110,10 @@ exercising features:
 - Reflected error messages and staff names are HTML-escaped.
 - A staff name containing an apostrophe cannot break out of the removal confirmation's
   JavaScript string.
-- An unapproved address is told it has no access, never receives a code, and probing is
+- An unapproved address sees the same code form, never receives a code, and probing is
   rate-limited.
 - A wrong code, a missing pending cookie, and a forged pending cookie each set no session
   cookie.
-
-The rejection notice is a deliberate trade: it is clearer for staff, and it does turn the
-sign-in endpoint into an oracle for which addresses are managers. The test that asserts
-rate limiting is what makes that trade defensible, and it is commented as such.
 
 ## Conventions
 

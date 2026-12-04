@@ -8,8 +8,11 @@ and a large PDF never has to be read through SQLite to be served.
 
 from __future__ import annotations
 
+import os
 import re
+import threading
 import secrets
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -91,6 +94,8 @@ class FileStore:
 
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.quota_bytes = 1024 ** 3
+        self._write_lock = threading.Lock()
 
     def save(self, stream: BinaryIO) -> StoredFile:
         """Write an upload to disk after checking what it is and how big it is.
@@ -98,22 +103,32 @@ class FileStore:
         The size limit is enforced while streaming rather than from a declared
         Content-Length, which a caller controls and can understate.
         """
+        with self._write_lock:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            used = sum(path.stat().st_size for path in self.root.iterdir() if path.is_file())
+            free = shutil.disk_usage(self.root).free
+            available = min(self.quota_bytes - used, free - 64 * 1024 ** 2)
+            return self._save(stream, available)
+
+    def _save(self, stream: BinaryIO, available: int) -> StoredFile:
         first = stream.read(_CHUNK)
         kind = detect(first[:12])
         if kind is None:
             raise RejectedUpload(ACCEPTED)
 
-        self.root.mkdir(parents=True, exist_ok=True)
         stored_name = f"{secrets.token_hex(16)}{kind.suffix}"
         path = self.root / stored_name
         size = 0
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         try:
-            with path.open("wb") as handle:
+            with os.fdopen(fd, "wb") as handle:
                 chunk = first
                 while chunk:
                     size += len(chunk)
                     if size > MAX_BYTES:
                         raise RejectedUpload(TOO_LARGE)
+                    if size > available:
+                        raise RejectedUpload("Certificate storage is full.")
                     handle.write(chunk)
                     chunk = stream.read(_CHUNK)
         except BaseException:
@@ -141,4 +156,11 @@ class FileStore:
         return self.root / stored_name
 
     def delete(self, stored_name: str) -> None:
-        self.path(stored_name).unlink(missing_ok=True)
+        with self._write_lock:
+            self.path(stored_name).unlink(missing_ok=True)
+
+    def finish_deletions(self, database) -> None:
+        for row in database.query("SELECT stored_name FROM pending_file_delete"):
+            self.delete(row["stored_name"])
+            with database.write() as connection:
+                connection.execute("DELETE FROM pending_file_delete WHERE stored_name=?", (row["stored_name"],))

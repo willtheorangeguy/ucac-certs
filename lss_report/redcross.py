@@ -13,16 +13,18 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from typing import Callable
 from urllib.parse import urlencode
 
+import httpx
 import requests
 from bs4 import BeautifulSoup
 
 from .awards import add_years, columns_for
+from .lookup import LookupDeadline, LookupSession, UpstreamError, retry_wait
 from .models import Certification
-from .scraper import ParseError, UpstreamError
+from .scraper import ParseError
 
 BASE_URL = "https://myrc.redcross.ca/en/ValidateCertificate/"
 
@@ -133,7 +135,7 @@ class RedCrossClient:
         timeout_seconds: float = 20,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        self.session = session or requests.Session()
+        self.session = session or LookupSession()
         self.delay_seconds = delay_seconds
         self.retries = retries
         self.timeout_seconds = timeout_seconds
@@ -148,18 +150,19 @@ class RedCrossClient:
         if not certificate_number.isdigit():
             # The validator's own form refuses anything else, so this never reaches it.
             raise UpstreamError("A Red Cross certificate number must be digits only.")
+        budget = LookupDeadline()
         if self._has_requested:
-            self.sleep(self.delay_seconds)
+            budget.pause(self.delay_seconds, self.sleep)
         self._has_requested = True
         url = BASE_URL + "?" + urlencode({"ln": last_name.strip(), "cn": certificate_number})
 
         for attempt in range(self.retries + 1):
             try:
-                response = self.session.get(url, timeout=self.timeout_seconds)
-            except requests.RequestException as exc:
+                response = self.session.get(url, timeout=min(self.timeout_seconds, budget.remaining()))
+            except (requests.RequestException, httpx.RequestError, TimeoutError) as exc:
                 if attempt == self.retries:
                     raise UpstreamError("Unable to contact the Red Cross validator.") from exc
-                self.sleep(2**attempt)
+                budget.pause(retry_wait(None, attempt), self.sleep)
                 continue
 
             if response.status_code in {429, 500, 502, 503, 504}:
@@ -168,7 +171,7 @@ class RedCrossClient:
                         "Red Cross lookup failed after retries "
                         f"(HTTP {response.status_code})."
                     )
-                self.sleep(_retry_wait(response.headers.get("Retry-After"), attempt))
+                budget.pause(retry_wait(response.headers.get("Retry-After"), attempt), self.sleep)
                 continue
             if response.status_code != 200:
                 raise UpstreamError(
@@ -177,20 +180,3 @@ class RedCrossClient:
             return parse_validation(response.text, certificate_number)
 
         raise AssertionError("Unreachable retry state")
-
-
-def _retry_wait(retry_after: str | None, attempt: int) -> float:
-    backoff = float(2**attempt)
-    if not retry_after:
-        return backoff
-    try:
-        return max(float(retry_after), backoff)
-    except ValueError:
-        pass
-    from email.utils import parsedate_to_datetime
-
-    try:
-        retry_date = parsedate_to_datetime(retry_after)
-    except (TypeError, ValueError):
-        return backoff
-    return max((retry_date - datetime.now(retry_date.tzinfo)).total_seconds(), 1.0)

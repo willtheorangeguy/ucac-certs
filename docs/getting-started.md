@@ -28,14 +28,14 @@ other install paths are covered in [Installation](installation.md).
 
 ## First run
 
-1. Create a settings file from the example and fill in the two required values.
+1. Create a settings file from the example and configure local development.
 
     ```bash
     cp .env.example .env
     ```
 
     `SESSION_SECRET` must be at least 32 characters, and `MANAGER_EMAILS` must list at
-    least one address. Anything else can stay at its default for now. Both are validated
+    least one address. Set `BASE_URL=http://127.0.0.1:8000` and `DEV_LOG_CODES=true` for this loopback-only setup. Settings are validated
     at startup — see [Configuration](configuration.md).
 
 2. Start the server.
@@ -45,33 +45,30 @@ other install paths are covered in [Installation](installation.md).
     ```
 
     ```text
-    2026-08-30 22:36:41,651 WARNING lss_report.web.app RESEND_API_KEY is unset; login codes will be written to the log instead.
     INFO:     Started server process [10928]
     INFO:     Waiting for application startup.
     INFO:     Application startup complete.
     INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
     ```
 
-    That warning is expected locally. It is how you sign in without an email provider.
 
 3. Open `http://127.0.0.1:8000`, which redirects to the sign-in page. Enter one of the
-    addresses from `MANAGER_EMAILS` and submit. The page swaps to a box for a six-digit
+    addresses from `MANAGER_EMAILS` and submit. The page swaps to a box for an 8-character alphanumeric
     code.
 
 4. Read the code out of the server log and type it in.
 
     ```text
-    WARNING lss_report.web.notify Email not configured; would send to manager@example.org: Your sign-in code is 483920
+    WARNING lss_report.web.notify Email not configured; would send to manager@example.org: Your sign-in code is 7K3P9W2B
 
-    It works once and expires in 15 minutes.
+    It works once and expires 15 minutes after the first request.
     ```
 
     The code is valid for 15 minutes and works once. Submitting it sets a session cookie
     that lasts 30 days and lands you on the dashboard.
 
     !!! warning
-        Five wrong guesses in fifteen minutes locks the address out for the rest of that
-        window, and so does requesting five codes. Wait it out rather than retrying.
+        A client can make five verification attempts per fifteen minutes. Other clients keep their own attempt budgets.
 
 5. On the **Staff** page, select **Add a staff member**. Give a real name and at least one
     real Lifesaving Society member ID.

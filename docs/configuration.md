@@ -25,9 +25,10 @@ Names are used verbatim — there is no prefix scheme.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `SESSION_SECRET` | string | *required* | Signing key for the session cookie. Minimum 32 characters. Rotating it signs everyone out. |
+| `SESSION_SECRET` | string | *required* | Key for stored session and sign-in code digests. Minimum 32 characters. Rotating it signs everyone out. |
 | `MANAGER_EMAILS` | list | *required* | Comma- or newline-separated addresses allowed to sign in. Compared case-insensitively. |
-| `RESEND_API_KEY` | string | unset | Resend API key. Unset means no mail is sent at all. |
+| `RESEND_API_KEY` | string | unset | Resend API key. Required outside explicit local development. |
+| `DEV_LOG_CODES` | flag | `false` | Allow loopback-only development with sign-in codes in the local log when mail is disabled. |
 | `MAIL_FROM` | string | `certifications@example.org` | Envelope sender. Must be an address on a domain verified with Resend. |
 | `BASE_URL` | string | `http://127.0.0.1:8000` | Public origin. An `https` value is what marks the session cookie `Secure`. A trailing slash is stripped. |
 | `DATABASE_PATH` | path | `data/lss.sqlite3` | SQLite file. Parent directories are created on startup. |
@@ -82,7 +83,7 @@ listed here so nobody hunts for an environment variable that does not exist.
 | Timezone | `America/Edmonton` | `lss_report/web/scans.py` |
 | Sign-in code lifetime | 15 minutes, single use | `lss_report/web/settings.py` |
 | Session lifetime | 30 days | `lss_report/web/settings.py` |
-| Sign-in rate limit | 5 attempts per 15 minutes, per address and per IP, counted separately for requesting a code and for guessing one | `lss_report/web/auth.py` |
+| Sign-in rate limit | 5 attempts per 15 minutes per client IP, counted separately for requests and guesses. Resends are limited to once per minute per live code and preserve its original expiry | `lss_report/web/auth.py` |
 | "Expiring soon" threshold | 30 days | `lss_report/grid.py` |
 | Society request spacing | 1.1 seconds, 2 retries; Firefox navigation timeout 30 seconds, challenge wait 15 seconds | `lss_report/browser.py` |
 
@@ -150,7 +151,9 @@ reminders. Changing a date recalculates expiry and the reminder schedule immedia
 A complete local development file:
 
 ```ini title=".env"
-SESSION_SECRET=change-me-to-a-long-random-string-at-least-32-chars
+SESSION_SECRET=
+# Generate a value with python -c "import secrets; print(secrets.token_urlsafe(48))"
+DEV_LOG_CODES=true
 MANAGER_EMAILS=manager@example.org
 
 RESEND_API_KEY=

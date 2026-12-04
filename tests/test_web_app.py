@@ -26,7 +26,7 @@ PROTECTED = [
 @pytest.fixture
 def client(settings, database):
     app = create_app(settings, database)
-    with TestClient(app, follow_redirects=False) as test_client:
+    with TestClient(app, headers={"Origin": settings.base_url}, follow_redirects=False) as test_client:
         yield test_client
 
 
@@ -43,11 +43,11 @@ def test_every_page_requires_a_session(client, path):
     assert response.headers["location"] == "/login"
 
 
-def test_login_distinguishes_managers_from_strangers(client):
+def test_login_responds_identically_for_managers_and_strangers(client):
     manager = client.post("/login", data={"email": "manager@example.org"})
     stranger = client.post("/login", data={"email": "stranger@example.org"})
     assert manager.headers["location"] == "/login?sent=1"
-    assert stranger.headers["location"] == "/login?denied=1"
+    assert stranger.headers["location"] == "/login?sent=1"
 
 
 def test_stranger_never_gets_a_code(client, database):
@@ -101,7 +101,7 @@ def test_first_aid_instructors_only_need_contact_details(signed_in, database, mo
     monkeypatch.setattr("lss_report.web.app.verify_member_code", unexpected_lookup)
     monkeypatch.setattr("lss_report.web.app.verify_red_cross_number", unexpected_lookup)
     contact = {"first_aid_instructor": "true", "name": "Robin Rivers"}
-    assert "error=" in signed_in.post("/staff", data=contact).headers["location"]
+    assert signed_in.post("/staff", data=contact).status_code == 422
     for name, email in (("Robin Rivers", "robin@example.org"), ("Amrit Tiu", "amrit@example.org")):
         response = signed_in.post("/staff", data={**contact, "name": name, "email": email})
         assert response.headers["location"] == "/staff"
@@ -158,7 +158,7 @@ def test_crc_is_optional_and_can_be_saved_or_cleared(signed_in, database, monkey
         assert not check.find_parent("fieldset")
 
     for invalid in ("2026-02-30", "9999-01-01"):
-        assert "CRC%20date" in signed_in.post(edit_url, data={**form, "crc_date": invalid}).headers["location"]
+        assert "CRC date" in signed_in.post(edit_url, data={**form, "crc_date": invalid}).text
         assert roster.get(member.id).crc_date == "2024-02-29"
     assert signed_in.post(edit_url, data=form).headers["location"] == "/staff"
     assert roster.get(member.id).crc_date == "2024-02-29"
@@ -174,7 +174,7 @@ def test_disabling_crc_hides_it_and_preserves_the_saved_date(database, settings)
     member = roster.add(name="Robin Rivers", member_code="RRV001", crc_date="2024-02-29")
     config = replace(settings, crc_enabled=False)
     app = create_app(config, database)
-    with TestClient(app, follow_redirects=False) as client:
+    with TestClient(app, headers={"Origin": settings.base_url}, follow_redirects=False) as client:
         client.cookies.set(SESSION_COOKIE, Auth(database, config).create_session("manager@example.org"))
         assert "Criminal Record Check" not in client.get("/staff").text
         assert "2027-02-28" not in client.get("/").text
@@ -213,8 +213,8 @@ def test_a_bad_member_id_is_refused_and_not_stored(signed_in, database, monkeypa
         lambda code, name, **kwargs: Verification(ok=False, error="Member ID was not found."),
     )
     response = signed_in.post("/staff", data={"name": "Ghost", "member_code": "ZZZZZZ"})
-    assert response.status_code == 303
-    assert "Member+ID+was+not+found" in response.headers["location"].replace("%20", "+")
+    assert response.status_code == 422
+    assert "Member ID was not found" in response.text
     assert StaffRepository(database).active() == []
 
 
@@ -234,7 +234,7 @@ def test_removing_staff_takes_them_off_the_roster(signed_in, database, monkeypat
     )
     signed_in.post("/staff", data={"name": "Robin Rivers", "member_code": "RRV001"})
     member = StaffRepository(database).active()[0]
-    signed_in.post(f"/staff/{member.id}/remove")
+    signed_in.post(f"/staff/{member.id}/remove", data={"revision": member.revision})
     assert StaffRepository(database).active() == []
 
 
@@ -254,7 +254,7 @@ def test_startup_closes_out_a_scan_that_a_restart_interrupted(settings, database
 
     # Standing the app up is what reconciles the row, so the dashboard cannot report a
     # scan permanently in progress after a deploy took its thread with it.
-    with TestClient(create_app(settings, database), follow_redirects=False):
+    with TestClient(create_app(settings, database), headers={"Origin": settings.base_url}, follow_redirects=False):
         pass
 
     assert scans.latest()["status"] == "failed"
@@ -365,7 +365,7 @@ def test_a_red_cross_number_that_does_not_validate_is_refused(signed_in, databas
         f"/staff/{member.id}/edit",
         data={"name": "Robin Rivers", "member_code": "RRV001", "red_cross_number": "999999999"},
     )
-    assert "No+Red+Cross" in response.headers["location"].replace("%20", "+")
+    assert "No Red Cross" in response.text
     assert StaffRepository(database).get(member.id).red_cross_number is None
 
 
@@ -402,8 +402,8 @@ def test_a_manual_date_that_is_not_a_date_is_refused(signed_in, database, member
         f"/staff/{member.id}/edit",
         data={"name": "Robin Rivers", "member_code": "RRV001", "manual_FA": "not-a-date"},
     )
-    assert response.status_code == 303
-    assert "must+be+a+real+date" in response.headers["location"].replace("%20", "+")
+    assert response.status_code == 422
+    assert "must be a real date" in response.text
     assert StaffRepository(database).manual_certs(member.id) == {}
 
 
@@ -447,7 +447,7 @@ def test_a_bad_red_cross_number_stops_the_add_before_anything_is_written(signed_
         "/staff",
         data={"name": "Amrit Tiu", "member_code": "RRV001", "red_cross_number": "999999999"},
     )
-    assert "No+Red+Cross" in response.headers["location"].replace("%20", "+")
+    assert "No Red Cross" in response.text
     assert StaffRepository(database).active() == []
 
 
@@ -508,8 +508,8 @@ def test_a_file_that_is_not_a_pdf_or_an_image_is_refused(signed_in, database, me
     response = _upload(
         signed_in, member.id, name="payload.pdf", payload=b"<script>alert(1)</script>"
     )
-    assert response.status_code == 303
-    assert "PDF" in response.headers["location"].replace("%20", " ").replace("+", " ")
+    assert response.status_code == 422
+    assert "PDF" in response.text
     assert StaffRepository(database).files(member.id) == []
     assert list(settings.uploads_path.glob("*")) == []
 
@@ -569,7 +569,7 @@ def test_feature_flags_independently_control_staff_tools(
     config = replace(settings, file_uploads_enabled=uploads_enabled, lockers_enabled=lockers_enabled)
     monkeypatch.setenv("DISABLE_SCHEDULER", "1")
     app = create_app(config, database)
-    with TestClient(app, follow_redirects=False) as client:
+    with TestClient(app, headers={"Origin": settings.base_url}, follow_redirects=False) as client:
         client.cookies.set(SESSION_COOKIE, Auth(database, config).create_session("manager@example.org"))
         page = client.get("/staff").text
         assert ("Certificate copies" in page) == uploads_enabled
@@ -641,7 +641,7 @@ def test_locker_fields_saved_cleared_and_invalid_dates_rejected(signed_in, datab
     assert saved.fit_test_expiry.isoformat() == "2026-02-28"
     assert saved.cartridge_expiry.isoformat() == "2027-10-06"
     response = signed_in.post(url, data={**fields, "name": "Changed", "fit_test_date": "bad"})
-    assert "error=" in response.headers["location"]
+    assert response.status_code == 422
     assert repo.get(member.id).name == "Robin Rivers"
     assert signed_in.post(url, data={}).headers["location"] == "/staff"
     saved = repo.get(member.id)
@@ -751,7 +751,7 @@ def test_bad_locker_date_rejects_add_before_verification(signed_in, database, mo
     response = signed_in.post("/staff", data={
         "name": "Robin Rivers", "member_code": "RRV001", "supervisor": "true", field: value,
     })
-    assert "error=" in response.headers["location"]
+    assert response.status_code == 422
     assert StaffRepository(database).active() == []
     assert calls == []
 
@@ -796,3 +796,22 @@ def test_unchecking_supervisor_preserves_details_and_stops_locker_reminders(sign
     )
     assert "Robin Rivers" not in signed_in.get("/lockers").text
     assert scans.due(None, (30, 14, 7), date(2026, 9, 6)) == []
+
+
+def test_removed_staff_certificate_url_is_inaccessible(signed_in, database, member):
+    _upload(signed_in, member.id)
+    repo = StaffRepository(database)
+    document, = repo.files(member.id)
+    repo.remove(member.id, actor="manager@example.org")
+    assert signed_in.get(f"/staff/{member.id}/files/{document.id}").status_code == 404
+    _upload(signed_in, member.id)
+    assert len(repo.files(member.id)) == 1
+
+
+def test_stale_removal_form_preserves_updated_staff(signed_in, member, database):
+    repo = StaffRepository(database)
+    original = repo.get(member.id)
+    repo.update(member.id, name="Updated", actor="manager")
+    response = signed_in.post(f"/staff/{member.id}/remove", data={"revision": original.revision})
+    assert response.status_code == 409
+    assert repo.is_active(member.id)

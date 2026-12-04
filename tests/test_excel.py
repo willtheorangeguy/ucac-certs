@@ -120,3 +120,10 @@ def test_workplace_first_aiders_workbook_only_lists_the_two_requested_expiries(
     assert sheet.cell(row=5, column=2).value == datetime(2027, 1, 1)
     assert sheet.cell(row=5, column=3).value == datetime(2026, 6, 1)
     assert sheet.max_column == 3
+
+
+def test_formula_like_name_is_stored_as_literal_text(tmp_path):
+    record = MemberRecord(configured_name="=1+1", member_code="ABC123")
+    sheet = _workbook(tmp_path, record)["Certifications"]
+    cell = sheet.cell(row=_header_row(sheet) + 1, column=1)
+    assert (cell.data_type, cell.value) == ("s", "=1+1")

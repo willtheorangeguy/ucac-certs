@@ -99,3 +99,12 @@ def test_the_store_only_addresses_names_it_generated(tmp_path, name):
 )
 def test_an_uploads_own_name_is_reduced_to_something_safe(raw, expected):
     assert clean_filename(raw) == expected
+
+
+def test_upload_quota_preserves_existing_files(tmp_path):
+    store = FileStore(tmp_path)
+    store.quota_bytes = len(PDF)
+    first = store.save(io.BytesIO(PDF))
+    with pytest.raises(RejectedUpload, match="storage is full"):
+        store.save(io.BytesIO(PDF))
+    assert list(tmp_path.iterdir()) == [store.path(first.stored_name)]

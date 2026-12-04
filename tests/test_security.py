@@ -21,7 +21,7 @@ WRITE_ENDPOINTS = [
 
 @pytest.fixture
 def client(settings, database):
-    with TestClient(create_app(settings, database), follow_redirects=False) as test_client:
+    with TestClient(create_app(settings, database), headers={"Origin": settings.base_url}, follow_redirects=False) as test_client:
         yield test_client
 
 
@@ -62,16 +62,13 @@ def test_session_cookie_is_not_marked_secure_over_plain_http(client, database, s
     assert "secure" not in response.headers["set-cookie"].lower()
 
 
-def test_reflected_error_message_is_escaped(signed_in, monkeypatch):
-    monkeypatch.setattr(
-        "lss_report.web.app.verify_member_code",
-        lambda code, name, **kwargs: Verification(ok=False, error="nope"),
-    )
-    payload = "<script>alert(1)</script>"
-    response = signed_in.get("/staff", params={"error": payload})
-    assert response.status_code == 200
-    assert payload not in response.text
-    assert "&lt;script&gt;" in response.text
+def test_validation_error_is_private_and_escaped(signed_in, monkeypatch):
+    monkeypatch.setattr("lss_report.web.app.verify_member_code",
+                        lambda *args, **kw: Verification(ok=False, error="<script>example</script>"))
+    response = signed_in.post("/staff", data={"name": "Test", "member_code": "ABC123"})
+    assert response.status_code == 422
+    assert "location" not in response.headers
+    assert "&lt;script&gt;example&lt;/script&gt;" in response.text
 
 
 def test_staff_name_is_escaped_on_the_roster_page(signed_in, database, monkeypatch):
@@ -85,21 +82,17 @@ def test_staff_name_is_escaped_on_the_roster_page(signed_in, database, monkeypat
     assert "<img src=x onerror=alert(1)>" not in response.text
 
 
-def test_unapproved_address_is_told_it_has_no_access(client):
-    # Deliberate trade: the rejection notice is clearer for staff, but it does let
-    # someone probe which addresses are managers. The rate limits below are what
-    # keep that probing slow.
+def test_unapproved_address_receives_same_pending_flow(client):
     response = client.post("/login", data={"email": "nobody@example.org"})
-    assert response.status_code == 303
-    assert response.headers["location"] == "/login?denied=1"
-    assert "does not have access" in client.get("/login", params={"denied": "1"}).text
+    assert response.headers["location"] == "/login?sent=1"
+    assert PENDING_COOKIE in response.cookies
 
 
 def test_an_approved_address_is_told_the_code_was_sent(client):
     response = client.post("/login", data={"email": "manager@example.org"})
     assert response.headers["location"] == "/login?sent=1"
     sent = client.get("/login", params={"sent": "1"}).text
-    assert "on its way" in sent
+    assert "check your inbox" in sent
     assert 'action="/verify"' in sent
 
 
@@ -109,10 +102,9 @@ def test_a_rejected_address_still_never_receives_a_code(client, database):
 
 
 def test_probing_for_managers_is_rate_limited(client, database):
-    # The oracle exists, so it must at least be slow: repeated probes stop being
-    # answered once the per-IP limit trips.
     for index in range(12):
         client.post("/login", data={"email": f"probe{index}@example.org"})
+    assert len(database.query("SELECT id FROM login_attempt")) <= 10
     assert database.query("SELECT id FROM login_token") == []
 
 
@@ -173,3 +165,37 @@ def test_a_name_with_an_apostrophe_cannot_break_out_of_the_confirm_dialog(signed
     # The apostrophe is escaped inside the JavaScript literal, and the literal's own
     # double quotes sit inside a single-quoted HTML attribute.
     assert 'confirm("Remove " + "Robin O\\u0027Brien"' in text
+
+
+def test_logout_revokes_copied_session(client, settings, database):
+    auth = Auth(database, settings)
+    cookie = auth.create_session(settings.managers[0])
+    client.cookies.set(SESSION_COOKIE, cookie)
+    client.post("/logout")
+    assert auth.read_session(cookie) is None
+
+
+def test_chunked_login_body_limit(client):
+    response = client.post("/login", content=iter([b"email=", b"a" * 4096]),
+                           headers={"content-type": "application/x-www-form-urlencoded"})
+    assert response.status_code == 413
+
+
+def test_private_pages_forbid_cache(signed_in):
+    assert signed_in.get("/staff").headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("origin", ["https://foreign.example", "http://sibling.testserver", "null"])
+def test_cross_origin_write_is_denied_even_with_session(signed_in, origin):
+    response = signed_in.post("/logout", headers={"Origin": origin})
+    assert response.status_code == 403
+    page = signed_in.get("/staff")
+    assert page.status_code == 200
+    assert page.headers["content-security-policy"] == "frame-ancestors 'none'"
+    assert page.headers["x-frame-options"] == "DENY"
+
+
+def test_missing_origin_requires_matching_referer(signed_in):
+    del signed_in.headers["origin"]
+    assert signed_in.post("/logout").status_code == 403
+    assert signed_in.post("/logout", headers={"Referer": "http://testserver/staff"}).status_code == 303
