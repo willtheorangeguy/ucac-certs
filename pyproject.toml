@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lss-certification-report"
-version = "0.6.0"
+version = "0.7.0"
 description = "Track lifeguard certification expiry against the Lifesaving Society, with a manager web application, Excel and PDF exports, and email reminders."
 readme = "README.md"
 license = "MIT"
