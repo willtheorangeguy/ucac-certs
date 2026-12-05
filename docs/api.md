@@ -207,6 +207,9 @@ copies; deleting a copy is immediate and permanent.
 | `GET` | `/diagnostics` | session | Stored notes from the latest scan. |
 | `GET` | `/reminders` | session | Upcoming certification and supervisor locker reminders, including manual dates before the first scan, and sent history. Read-only. |
 
+All four certification exports exclude staff marked **First Aid Instructor**. These staff
+remain visible on the dashboard certification chart.
+
 The full-grid attachments are named `certifications-YYYY-MM-DD.xlsx` or `.pdf`; the companion
 attachments are named `workplace-first-aiders-YYYY-MM-DD.xlsx` or `.pdf`. Dates come from
 the scan rather than the moment of download. All four return `404` before any scan has

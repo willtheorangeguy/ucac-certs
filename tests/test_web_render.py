@@ -235,19 +235,18 @@ def test_first_aid_instructors_appear_only_on_the_certification_chart(client, po
         exported_rows.extend(grid.rows)
         path.write_bytes(b"test export")
 
-    for route, builder, include_instructors in (
-        ("/export.xlsx", "build_workbook", True),
-        ("/export.pdf", "build_pdf", True),
-        ("/workplace-first-aiders.xlsx", "build_first_aiders_workbook", False),
-        ("/workplace-first-aiders.pdf", "build_first_aiders_pdf", False),
+    for route, builder in (
+        ("/export.xlsx", "build_workbook"),
+        ("/export.pdf", "build_pdf"),
+        ("/workplace-first-aiders.xlsx", "build_first_aiders_workbook"),
+        ("/workplace-first-aiders.pdf", "build_first_aiders_pdf"),
     ):
         exported_rows = []
         monkeypatch.setattr(f"lss_report.web.app.{builder}", capture_grid)
         assert client.get(route).status_code == 200
-        instructors = {row.name: row for row in exported_rows if row.name in names}
-        assert "Sam Summers" in {row.name for row in exported_rows}
-        assert set(instructors) == (names if include_instructors else set())
-        assert all(cell.expiry_date is None for row in instructors.values() for cell in row.cells)
+        exported_names = {row.name for row in exported_rows}
+        assert "Sam Summers" in exported_names
+        assert names.isdisjoint(exported_names)
         assert all(cell.column.code != "CRC" for row in exported_rows for cell in row.cells)
 
 

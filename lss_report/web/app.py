@@ -659,7 +659,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         return response
 
     # --- exports -------------------------------------------------------
-    def _grid(*, workplace_first_aiders: bool = False) -> Grid:
+    def _grid() -> Grid:
         scan = scan_repo.latest_complete()
         if scan is None:
             raise HTTPException(status_code=404, detail="No completed scan yet.")
@@ -668,8 +668,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         scan_id = scan["id"]
         generated = datetime.fromisoformat(scan["finished_at"])
         scan_rows = rows_from_scan(database, scan_id, generated.date())
-        if workplace_first_aiders:
-            scan_rows = [row for row in scan_rows if not row["staff"].first_aid_instructor]
+        scan_rows = [row for row in scan_rows if not row["staff"].first_aid_instructor]
         rows = grid_rows_to_member_rows(scan_rows, COLUMNS)
         notes = scan_repo.notes(scan_id)
         return Grid(
@@ -691,14 +690,14 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     @app.get("/workplace-first-aiders.xlsx")
     def export_first_aiders_excel(user: str = Depends(current_user)):
         return _download(
-            build_first_aiders_workbook, "xlsx", _grid(workplace_first_aiders=True),
+            build_first_aiders_workbook, "xlsx", _grid(),
             stem="workplace-first-aiders",
         )
 
     @app.get("/workplace-first-aiders.pdf")
     def export_first_aiders_pdf(user: str = Depends(current_user)):
         return _download(
-            build_first_aiders_pdf, "pdf", _grid(workplace_first_aiders=True),
+            build_first_aiders_pdf, "pdf", _grid(),
             stem="workplace-first-aiders",
         )
 
