@@ -33,15 +33,15 @@ a purpose-issued award beats a provisional credit, and otherwise the later expir
 
 ### Award mapping
 
-`lss_report/awards.py` is the heart of correctness. It defines the six tracked columns
-with their validity periods, and an **ordered** list of regular expressions mapping an
-award title onto zero or more columns. The first pattern that matches wins.
+`lss_report/awards.py` defines six core award columns and two dashboard-only instructor
+columns with their validity periods. An ordered list of regular expressions maps an award
+title onto zero or more columns. The first pattern that matches wins.
 
 Order carries real meaning. Exclusions come first, so `Lifesaving CPR Instructor/Examiner`
 is not read as a CPR-C certification and `2023 National Lifeguard Update` is not read as a
-National Lifeguard certification. `Swim Instructor` and `Lifesaving Instructor` are matched
-before the generic instructor exclusion, because they are the two instructor awards that
-*are* tracked.
+National Lifeguard certification. The accepted instructor titles, including National
+Lifeguard Instructor and Lifesaving First Aid Instructor/Examiner, have rules above the
+generic instructor exclusion.
 
 A mapping can be marked **provisional**, meaning the award counts towards a column only as
 a side effect. A CPR-C award credits first aid provisionally under Aquatic Centre policy; a
@@ -219,34 +219,37 @@ second tick.
 
 ### Database schema
 
-Ten tables, created with `CREATE TABLE IF NOT EXISTS` on every startup, plus a short list
-of columns added to existing tables afterwards. There is no migration system beyond that
-list: `db.migrate` compares `PRAGMA table_info` against `_ADDED_COLUMNS` and issues the
-missing `ALTER TABLE`s, because `CREATE TABLE IF NOT EXISTS` leaves a live database's older
-table untouched and a new column would otherwise never appear in production.
+On startup, `db.initialise` upgrades legacy public row IDs, applies `schema.sql`, and
+runs `db.migrate`. The migration checks `PRAGMA table_info` against
+`_ADDED_COLUMNS` and uses `ALTER TABLE` when a column is missing.
 
 | Table | Holds |
 | --- | --- |
-| `staff` | The roster of record, including separate Red Cross First Aid and CPR-C numbers, the Supervisor flag, locker number, fit test and cartridge issue dates, and boot size. Soft-deleted via `removed_at`. |
+| `staff` | Active and archived roster entries with identity, award lookup fields, role flags, locker details, and optional criminal record check date. `removed_at` marks archived rows. |
 | `manual_cert` | Certification dates entered by hand, one per staff member per column. |
 | `certificate_file` | An uploaded copy of a certificate: its own name, kind, size, uploader, and the generated name its bytes are stored under. |
+| `pending_file_delete` | Generated storage names queued for cleanup when a file record is removed. |
 | `scan` | One row per scan: start, finish, status, who triggered it. |
 | `scan_result` | One row per staff member per column: expiry, status, source award, provisional flag. |
 | `scan_note` | Diagnostics for a scan, keyed by kind: `error`, `name`, `unmapped`, `disagreement`, `redcross`. |
+| `worker_job` | Temporary Society lookup requests, leases, and replies. |
+| `worker_presence` | Timestamp of the latest worker poll. |
 | `login_token` | Single-use sign-in codes, stored as a keyed digest, with an expiry. |
 | `login_attempt` | Rate-limit ledger, keyed by address and by client IP. |
+| `manager_session` | Server-side session digests, manager address, and expiry. |
 | `notification_log` | Every reminder sent. Doubles as the deduplication key. |
 | `audit` | Every roster change, with actor and timestamp. |
 
 Three indexes carry design intent rather than performance:
 
 ```sql
-CREATE UNIQUE INDEX staff_active_code
-    ON staff (member_code) WHERE removed_at IS NULL;
+CREATE UNIQUE INDEX staff_active_nonblank_code
+    ON staff (member_code) WHERE removed_at IS NULL AND member_code <> '';
 ```
 
-Member codes are unique only among staff still on the roster, so somebody who leaves and
-returns does not collide with their own soft-deleted row.
+The index enforces uniqueness for nonblank primary member codes on active roster entries.
+The repository also checks secondary codes for conflicts. A new entry may reuse a code
+from an archived record.
 
 ```sql
 CREATE UNIQUE INDEX notification_once

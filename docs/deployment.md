@@ -1,9 +1,8 @@
 # Deployment
 
-The production deployment is a single always-on Fly.io machine in Toronto with a 1 GB
-volume for SQLite, sending mail through Resend. Everything the application does — scanning,
-exporting, and sending reminders — happens on that machine. The repository only holds code
-and runs tests.
+The checked-in Fly.io configuration runs one always-on machine in Toronto with a 1 GB
+volume for SQLite and uploads. The local Windows scanner handles Lifesaving Society
+navigation. Fly processes the results, renders exports, and sends mail through Resend.
 
 ## Prerequisites
 
@@ -22,6 +21,12 @@ Secrets are never in the repository.
 app = "ucac-certs"
 primary_region = "yyz"
 
+[env]
+  SOCIETY_TRANSPORT = "worker"
+  ENABLE_FILE_UPLOADS = "false"
+  ENABLE_LOCKERS = "true"
+  ENABLE_CRC = "true"
+
 [mounts]
   source = "lss_data"
   destination = "/data"
@@ -34,9 +39,8 @@ primary_region = "yyz"
   min_machines_running = 1
 ```
 
-Toronto keeps Canadian staff personal information on Canadian infrastructure, which matters
-under PIPEDA for a Canadian institution. Seattle is physically closer to Calgary but
-US-hosted.
+The app and its SQLite volume use the same region. The settings above enable locker
+and criminal record check tracking and leave certificate uploads off.
 
 ## First deployment
 
@@ -52,16 +56,22 @@ US-hosted.
     fly volumes create lss_data --size 1 --region yyz
     ```
 
-3. Set the secrets. `SESSION_SECRET` should be freshly generated, not typed.
+3. Generate two independent secrets. Store the worker token securely so you can put
+   the same value in the Windows scanner's `.env.worker`. Replace the example
+   mail and origin values with your deployment's settings.
 
     ```bash
+    worker_token="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
     fly secrets set \
       SESSION_SECRET="$(python -c 'import secrets;print(secrets.token_urlsafe(48))')" \
+      LOCAL_WORKER_TOKEN="$worker_token" \
       MANAGER_EMAILS="manager@example.org,second@example.org" \
       RESEND_API_KEY="re_..." \
       MAIL_FROM="certifications@example.org" \
       BASE_URL="https://ucac-certs.fly.dev"
     ```
+
+    Copy the worker token to your secret store before closing this shell.
 
     !!! danger
         `BASE_URL` must match the deployed origin exactly. Production requires HTTPS and sets the `Secure` cookie attribute.
@@ -82,11 +92,14 @@ US-hosted.
     {"ok":true}
     ```
 
-6. Turn on volume snapshots and check they exist **before** the first real scan lands.
+6. Confirm that the volume has snapshots before the first live scan.
 
     ```bash
     fly volumes snapshots list <volume-id>
     ```
+
+7. Complete [local scanner setup](#local-scanner) before verifying staff IDs or running
+   a Society scan.
 
 ## Seeding the roster
 
@@ -269,22 +282,18 @@ snapshot — but a database backup taken on its own leaves the copies behind.
 
 ## Privacy
 
-The application holds staff personal information under PIPEDA — names, Society member IDs,
-email addresses, and uploaded copies of their certificates. The controls that exist:
+The application holds staff personal information, including names, Society member IDs,
+email addresses, and uploaded certificate copies when that feature is on.
 
 - Access is limited to the `MANAGER_EMAILS` allowlist, which is re-checked on every request
   rather than only at sign-in.
 - Every roster change is written to the `audit` table with the actor and a timestamp.
-- Data is hosted in Canada.
+- The checked-in Fly configuration places the database volume in Toronto.
 - Session cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` whenever `BASE_URL` is
   `https`.
 
-There is no automatic retention limit. Scan results accumulate indefinitely, and removed
-staff keep their historical rows — and their uploaded copies — so past reports stay
-reproducible. Deciding how long that
-should be kept is a policy question, not a code one.
-
-{{ support() }}
+There is no automatic retention interval. Archived staff records, past scan rows, and
+uploaded copies remain in storage until cleanup.
 
 ## Data protection and retention
 
@@ -304,3 +313,5 @@ the same policy. No retention interval is selected automatically.
 
 To revoke all sessions for one manager, run `lss-web --env-file .env --revoke-sessions EMAIL`
 against the same database. Remove the address from the allowlist to prevent future sign-ins.
+
+{{ support() }}

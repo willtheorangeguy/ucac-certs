@@ -3,8 +3,8 @@
 <!-- markdownlint-disable MD046 -->
 <!-- Material tabs contain indented fences that CommonMark treats as indented code. -->
 
-The project is not published to PyPI. Every supported path installs from a checkout of
-the repository or builds the Docker image from it.
+Install from a source checkout or run the published Docker image. Source installation
+also provides the command-line tools and local scanner.
 
 ## Requirements
 
@@ -29,12 +29,22 @@ The recommended path, and the one the rest of these pages assume.
     ```powershell
     git clone https://github.com/willtheorangeguy/ucac-certs
     cd ucac-certs
-    py -3.11 -m venv .venv
+    python -m venv .venv
     .venv\Scripts\python.exe -m pip install ".[test]"
     .venv\Scripts\python.exe -m playwright install firefox
     ```
 
-=== "macOS / Linux"
+=== "macOS"
+
+    ```bash
+    git clone https://github.com/willtheorangeguy/ucac-certs
+    cd ucac-certs
+    python3 -m venv .venv
+    .venv/bin/python -m pip install '.[test]'
+    .venv/bin/python -m playwright install firefox
+    ```
+
+=== "Linux"
 
     ```bash
     git clone https://github.com/willtheorangeguy/ucac-certs
@@ -49,12 +59,13 @@ The Firefox download is still required. Re-run the browser install command after
 the Playwright version. Docker installs Firefox and its Linux dependencies at build time
 and checks that the unprivileged application user can launch it.
 
-Installing the package registers two console scripts:
+Installing the package registers three console scripts.
 
 | Script | Runs |
 | --- | --- |
 | `lss-web` | The web application — the primary entrypoint |
 | `lss-report` | The command-line report generator, for maintenance and debugging |
+| `lss-worker` | The outbound scanner used with the worker transport |
 
 ## With the PowerShell helper
 
@@ -74,62 +85,72 @@ clear message if `staff.json` is absent — copy `staff.example.json` and fill i
 
 ## With Docker
 
-The image installs the package and runs `lss-web` as an unprivileged user. It expects a
-writable volume at `/data`, where SQLite and its write-ahead log live.
+=== "Release image"
 
-```bash
-docker build -t ucac-certs .
-```
+    Download `env.example` and `docker-compose.yml` from the same
+    [GitHub release](https://github.com/willtheorangeguy/ucac-certs/releases).
+    Save `env.example` as `.env`. The release sample sets `UCAC_CERTS_IMAGE`
+    to the matching image. Fill in the session secret, manager allowlist,
+    mail API key and sender, and public HTTPS origin. See
+    [Configuration](./configuration.md#environment-variables).
 
-```bash
-docker run --rm -p 127.0.0.1:8000:8000 --env-file .env -v ucac-certs-data:/data ucac-certs
-```
+    ```bash
+    docker compose up -d
+    ```
 
-Configure the production mail settings and an HTTPS reverse proxy for this container.
-The container starts as root only long enough to take ownership of the mounted volume,
-then drops to the `app` user before running the server. Fly.io mounts volumes root-owned,
-which is why that step exists.
+    If image access requires authentication, sign in to `ghcr.io` with
+    `docker login ghcr.io` and a classic personal access token with `read:packages`.
+    Compose stores the roster and uploads in the `cert-data` volume.
+
+=== "Build from source"
+
+    From the repository root, configure `.env` with the production values and run:
+
+    ```bash
+    docker build -t ucac-certs .
+    docker run --rm -p 127.0.0.1:8000:8000 --env-file .env -e DATABASE_PATH=/data/lss.sqlite3 -v ucac-certs-data:/data ucac-certs
+    ```
+
+Both container paths bind the host port to loopback. Point the HTTPS reverse proxy at
+`127.0.0.1:8000`. The image takes ownership of the volume at startup and drops to the
+unprivileged `app` user before running the server.
+
+## Install the local scanner
+
+For a deployment using `SOCIETY_TRANSPORT=worker`, follow the
+[Windows scanner setup](./deployment.md#local-scanner).
 
 ## Verify the installation
 
+With the environment active, check that each command prints its usage:
+
 ```bash
-.venv/bin/python -m pytest
+lss-web --help
+lss-report --help
+lss-worker --help
 ```
 
 ```text
-131 passed, 1 warning in 9.63s
-```
-
-The suite runs entirely against `tests/fixtures/` and makes no network calls, so it is
-safe to run anywhere. Both entry points should also answer:
-
-```bash
-.venv/bin/lss-web --help
-```
-
-```text
-usage: lss-web [-h] [--host HOST] [--port PORT] [--env-file ENV_FILE]
-               [--seed SEED] [--seed-only]
-
 Run the certification web application.
 ```
 
+For a running container, [the health endpoint](./api.md#health) returns `{"ok":true}`.
+To verify a source checkout further, run the [test suite](./testing.md#running-the-tests).
+
 ## Upgrading
 
-Pull and reinstall. The database schema is created with `CREATE TABLE IF NOT EXISTS`
-statements applied at every startup, so an existing SQLite file is opened in place and
-new tables appear on their own.
+Back up the SQLite database and uploads before upgrading. Source upgrades reuse the
+configured database. Startup applies the schema and the compatibility migrations in
+`lss_report/web/db.py`.
 
 ```bash
 git pull
 .venv/bin/pip install --upgrade '.[test]'
 ```
 
-!!! danger
-    There is no migration system. A change that alters or drops an existing column will
-    not be applied to a database that already has data, and the mismatch surfaces as a
-    runtime SQL error rather than a startup failure. Back up `data/lss.sqlite3` — or the
-    Fly volume — before upgrading across a schema change.
+For Docker Compose, use the image reference from the new release's sample and keep
+your existing settings and volume. Then run `docker compose pull` and
+`docker compose up -d`.
 
 ## Uninstalling
 
@@ -137,12 +158,8 @@ git pull
 .venv/bin/pip uninstall lss-certification-report
 ```
 
-The database is a plain file and is not removed by pip. Delete `data/lss.sqlite3` and its
-`-wal` and `-shm` companions to discard the roster, scan history, and audit trail.
-
-!!! warning
-    That file holds staff names, Lifesaving Society member IDs, and email addresses.
-    Delete it deliberately rather than leaving stray copies around. See
-    [Deployment](deployment.md#privacy) for the retention obligations.
+For a Compose installation, run `docker compose down`. The database and uploads
+survive both the package uninstall and a standard Compose shutdown. Handle those files
+and their backups under your [retention policy](./deployment.md#data-protection-and-retention).
 
 {{ support() }}

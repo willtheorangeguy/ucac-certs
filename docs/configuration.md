@@ -25,24 +25,30 @@ Names are used verbatim — there is no prefix scheme.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `SESSION_SECRET` | string | *required* | Key for stored session and sign-in code digests. Minimum 32 characters. Rotating it signs everyone out. |
-| `MANAGER_EMAILS` | list | *required* | Comma- or newline-separated addresses allowed to sign in. Compared case-insensitively. |
-| `RESEND_API_KEY` | string | unset | Resend API key. Required outside explicit local development. |
-| `DEV_LOG_CODES` | flag | `false` | Allow loopback-only development with sign-in codes in the local log when mail is disabled. |
+| `SESSION_SECRET` | string | *required* | Key for stored session and sign-in code digests. Generate a random value with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Minimum 32 characters. Rotating it signs everyone out. |
+| `MANAGER_EMAILS` | list | *required* | Comma- or newline-separated addresses such as `manager@example.org,backup@example.org`. Compared case-insensitively. |
+| `RESEND_API_KEY` | string | unset | Resend API key, such as `re_example`. Required outside explicit local development. |
+| `DEV_LOG_CODES` | flag | `false` | Set `true` for loopback-only development with sign-in codes in the local log when mail is disabled. |
 | `MAIL_FROM` | string | `certifications@example.org` | Envelope sender. Must be an address on a domain verified with Resend. |
-| `BASE_URL` | string | `http://127.0.0.1:8000` | Public origin. An `https` value is what marks the session cookie `Secure`. A trailing slash is stripped. |
-| `DATABASE_PATH` | path | `data/lss.sqlite3` | SQLite file. Parent directories are created on startup. |
-| `UPLOADS_PATH` | path | `uploads/` beside the database | Directory holding uploaded copies of certificates. Created on the first upload. |
-| `ENABLE_FILE_UPLOADS` | flag | `false` | Enables certificate copy uploads, downloads, and removal. |
-| `ENABLE_LOCKERS` | flag | `false` | Enables supervisor locker fields, the Lockers page and exports, and locker reminders. |
-| `ENABLE_CRC` | flag | `false` | Enables manual criminal record check dates, three-year expiry on the web dashboard, and email reminders. |
+| `BASE_URL` | string | `http://127.0.0.1:8000` | Public origin, such as `https://certifications.example.org`. HTTPS marks the session cookie `Secure`. A trailing slash is stripped. |
+| `DATABASE_PATH` | path | `data/lss.sqlite3` | SQLite file, for example `/data/lss.sqlite3` on Fly. Parent directories are created on startup. |
+| `UPLOADS_PATH` | path | `uploads/` beside the database | Certificate copy directory, for example `/data/uploads`. Created on the first upload. |
+| `ENABLE_FILE_UPLOADS` | flag | `false` | Set `true` to enable certificate copy uploads, downloads, and removal. |
+| `ENABLE_LOCKERS` | flag | `false` | Set `true` to enable supervisor locker fields, the Lockers page and exports, and locker reminders. |
+| `ENABLE_CRC` | flag | `false` | Set `true` to enable manual criminal record check dates, three-year expiry on the web dashboard, and email reminders. |
 | `SCAN_HOUR` | integer | `6` | Hour, 0–23, at which the Monday scan runs, in `America/Edmonton`. |
 | `REMINDER_HOUR` | integer | `7` | Hour, 0–23, at which the daily reminder pass runs, in `America/Edmonton`. |
 | `DISABLE_SCHEDULER` | flag | unset | Set to `1`, `true`, or `yes` to start the app without the background scheduler. |
 | `SOCIETY_TRANSPORT` | string | `firefox` | One of `firefox`, `http`, or `worker`. Production uses `worker` to delegate Society navigation to a local computer. The CLI supports `firefox` and `http`. Invalid values stop startup. |
-| `LOCAL_WORKER_TOKEN` | string | unset | Dedicated worker credential, at least 32 characters. Required for `worker` transport. Configure the same value in Fly secrets and the local worker's ignored `.env.worker`. This credential cannot sign in as a manager. |
-| `WORKER_BASE_URL` | URL | unset | Local worker only: the production application origin. Requires HTTPS, except for localhost development. |
+| `LOCAL_WORKER_TOKEN` | string | unset | Generate a separate random value of at least 32 characters using the same command as for `SESSION_SECRET`. Required for `worker` transport. Configure the same value on the server and the scanner. |
 | `PORT` | integer | `8000` | Default for `--port`. The `--port` flag overrides it. |
+
+### Local scanner environment
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `WORKER_BASE_URL` | URL | *required* | App origin, for example `https://certifications.example.org`. Use HTTPS for production. |
+| `LOCAL_WORKER_TOKEN` | string | *required* | The same dedicated credential configured on the server. Use the generated 32-character-or-longer value from above. |
 
 To enable an optional feature, set its flag to `true` in `.env` and restart the app. With
 Docker Compose, run `docker compose up -d` to apply the new environment. Disabling a
@@ -50,8 +56,8 @@ feature preserves existing files, locker details, check dates, and reminder hist
 
 ### Validation
 
-Every setting is validated at startup, and a bad value stops the process with a one-line
-message and exit code 2 rather than starting in a state that cannot work:
+The web server reports settings validation errors on stderr and exits with status 2.
+For example:
 
 ```text
 Configuration error: SESSION_SECRET must be at least 32 characters.
@@ -69,6 +75,10 @@ The hour settings are strict on purpose. The scheduler fires when the current ho
 the configured one, so a value outside 0–23 would never match and the job would silently
 never run — the worst outcome for a tool whose whole purpose is noticing expiries. An empty
 value falls back to the default; anything non-numeric is refused.
+
+The optional feature flags and `DEV_LOG_CODES` accept `1`, `true`, or `yes` to enable,
+and `0`, `false`, `no`, or an empty value to disable. Other values cause a startup error.
+`DISABLE_SCHEDULER` checks only for an enabling value.
 
 ## Settings that are not configurable
 
@@ -117,6 +127,11 @@ column. These are policy, not configuration, and live in `lss_report/awards.py`.
 | `FA` | Standard First Aid | 2 years |
 | `CPR-C` | CPR Level C | 1 year |
 | `O2` | O2 Administration | 2 years |
+| `NLI` | National Lifeguard Instructor (Overview only) | 2 years |
+| `FAI` | Lifesaving First Aid Instructor/Examiner (Overview only) | 2 years |
+
+When `ENABLE_CRC=true`, a criminal record check entered on **Staff** expires three
+years after the check date. The date appears on **Overview** and can generate reminders.
 
 First aid is deliberately stricter than the certificate. The issuing body grants three
 years; the Aquatic Centre honours two. Because the house policy for `FA` and `CPR-C` is
@@ -184,26 +199,12 @@ For production values, see [Deployment](deployment.md).
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `name` | string | yes | Roster spelling. Used only as a cross-check; lookups key off the member ID. |
+| `name` | string | yes | Display name, also used to compare the lookup result. Society lookups use the member ID. |
 | `memberCode` | string | yes | Lifesaving Society member ID. Letters and digits only; upper-cased on load. |
 | `away` | boolean | no | Moves the member into the "Away" section. Defaults to `false`. |
 
 The file must be a non-empty array. Duplicate names and duplicate member codes are both
 rejected. `staff.json` is gitignored because it carries staff personal information;
 `staff.example.json` is the committed placeholder.
-
-## Troubleshooting
-
-| Symptom | Cause |
-| --- | --- |
-| `Configuration error: SESSION_SECRET is required.` | The variable is unset or empty. `--env-file` was possibly not passed. |
-| Bounced back to the address form after typing a code | The `lss_pending` cookie expired. It lives as long as the code does, 15 minutes. Request a new code. |
-| Signed in, then immediately signed out | The address was removed from `MANAGER_EMAILS`. Membership is re-checked on every request, not just at sign-in. |
-| Everyone was signed out at once | `SESSION_SECRET` changed. Existing cookies no longer verify. |
-| Reminders never send | `RESEND_API_KEY` is unset, or the staff have no email address on their roster entry. Both are silent by design. |
-| The weekly scan never runs | `DISABLE_SCHEDULER` is set. An out-of-range `SCAN_HOUR` cannot cause this — it is refused at startup. |
-| A scan shows as `failed` with "Interrupted by a restart." | The process was replaced while the scan was running, usually by a deploy. Run it again. |
-| A scan fails with "Cloudflare browser verification" | The Society's Cloudflare protection returned a browser challenge. Confirm `SOCIETY_TRANSPORT=firefox`. If Firefox is also challenged, ask the Society for approved automated access; include the Cloudflare Ray ID and time of failure. |
-| "Unable to start Firefox" | Install the browser matching the pinned Playwright package with `python -m playwright install --with-deps firefox`. Docker installs it during the image build. |
 
 {{ support() }}

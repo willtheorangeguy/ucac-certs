@@ -29,17 +29,21 @@ copyright: Copyright &copy; willtheorangeguy
 
 nav:
   - Home: index.md
-  - Getting Started: getting-started.md
-  - Installation: installation.md
-  - Configuration: configuration.md
-  - Architecture: architecture.md
-  - API: api.md
-  - Deployment: deployment.md
-
+  - For managers:
+      - Manager guide: usage.md
+      - FAQ: faq.md
+      - Troubleshooting: troubleshooting.md
+  - Setup and operations:
+      - Getting started: getting-started.md
+      - Installation: installation.md
+      - Configuration: configuration.md
+      - Deployment: deployment.md
   - Development:
+      - Developer guide: development.md
+      - Architecture: architecture.md
+      - API: api.md
       - Testing: testing.md
       - CI/CD: ci-cd.md
-      - FAQ: faq.md
 
   # License is included as a page because LICENSE.md is per-repo. There is no
   # Changelog entry: this repository has no CHANGELOG.md, and `check_paths: true`
@@ -56,3 +60,4 @@ nav:
 # The writing standard ships with the docs but is not a site page.
 exclude_docs: |
   docs.instructions.md
+  internal/
