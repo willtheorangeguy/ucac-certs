@@ -1,12 +1,10 @@
 # API
 
-The project exposes three interfaces: an HTTP application that managers use, two
-command-line entry points for maintenance, and a small Python package that both are built
-on. The HTTP application is the one to start with.
+Start with the HTTP routes for the manager app and its local scanner. The
+[command-line entry points](#command-line) cover serving, scanning, and generating reports.
+The [Python package](#python-package) contains the shared certification logic.
 
-There is no public REST API for third parties. Every route is either part of the manager
-interface or a health check, and the interactive OpenAPI pages are disabled — `/docs` and
-`/redoc` both return 404.
+The interactive OpenAPI pages at `/docs` and `/redoc` return `404`.
 
 ## HTTP routes
 
@@ -41,20 +39,20 @@ Browser POST requests require an Origin or Referer from the configured public or
 | --- | --- | --- | --- |
 | `GET` | `/` | session | The certification grid from the most recent completed scan. |
 | `POST` | `/scan` | session | Starts a scan on a worker thread and returns `303` to `/` immediately. A second call while one is running is ignored. |
-| `GET` | `/scan/status` | session | JSON: whether a scan is running, and the most recent scan row. |
+| `GET` | `/scan/status` | session | JSON with a running flag, the latest scan row, and scanner connectivity. |
 
 ```bash
 curl -b "lss_session=$COOKIE" http://127.0.0.1:8000/scan/status
 ```
 
 ```json
-{"running": false, "latest": null}
+{"running": false, "latest": null, "worker_online": null}
 ```
 
 Once a scan has run, `latest` is the scan row itself — `id`, `started_at`, `finished_at`,
 `status`, `triggered_by`, and `detail`. `status` is one of `running`, `complete`, or
 `failed`, and `triggered_by` is either a manager's email address or the literal
-`schedule`.
+`schedule`. `worker_online` is a boolean in worker mode and `null` for other transports.
 
 ### Roster
 
@@ -73,13 +71,15 @@ the same dialog, empty or filled in:
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `name` | string | yes | Preferred display name for pages, all exports, and reminder emails. Whitespace is collapsed. |
-| `member_code` | string | yes | Lifesaving Society member ID. Upper-cased; rejected unless alphanumeric. |
+| `member_code` | string | for lifeguards | Lifesaving Society member ID. Upper-cased and rejected unless alphanumeric. |
 | `member_code_2` | string | no | Second Society member ID for staff whose awards are split across two profiles. Validated like the primary ID; blank clears it. |
 | `red_cross_cpr_number` | string | no | Canadian Red Cross CPR-C certificate number. Digits only; validated as CPR-C. Blank clears it. |
 | `red_cross_fa_number` | string | no | Canadian Red Cross Standard First Aid certificate number. Digits only; validated as Standard First Aid. Blank clears it. |
-| `email` | string | no | Reminder address. Without one, the member is silently skipped by every reminder. |
+| `email` | string | for First Aid Instructors | Reminder address. Members without one are skipped. |
 | `phone` | string | no | Legacy API field, stored but unused. It is no longer shown in the staff panel or table; omitting it preserves the stored value. |
 | `away` | boolean | no | Moves the member into the "Away" section. |
+| `first_aid_instructor` | checkbox | no | Send `true` to use the instructor branch. It requires a name and valid email and skips Society and Red Cross verification. |
+| `crc_date` | date | no | Criminal record check date, such as `2025-03-12`, when `ENABLE_CRC=true`. Blank clears it. The expiry is three years later. |
 | `supervisor` | checkbox | no | Send `true` when checked; omit when unchecked. Includes the member in Lockers and enables locker reminders. |
 | `locker_number` | string | no | Locker identifier, such as `007`. Preserves leading zeroes; blank clears it. |
 | `fit_test_date` | date | no | Test date, such as `2024-10-06`. Expiry is two years later. Blank clears it. |
@@ -205,7 +205,7 @@ copies; deleting a copy is immediate and permanent.
 | `GET` | `/workplace-first-aiders.xlsx` | session | Workplace first aiders with only name, Standard First Aid expiry, and CPR-C expiry. |
 | `GET` | `/workplace-first-aiders.pdf` | session | The same workplace first aiders list as a portrait PDF. |
 | `GET` | `/diagnostics` | session | Stored notes from the latest scan. |
-| `GET` | `/reminders` | session | Upcoming certification and supervisor locker reminders, including manual dates before the first scan, and sent history. Read-only. |
+| `GET` | `/reminders` | session | Upcoming expiry reminders and sent history. Manual certifications and enabled locker or criminal record check dates can appear before the first scan. |
 
 All four certification exports exclude staff marked **First Aid Instructor**. These staff
 remain visible on the dashboard certification chart.
@@ -224,6 +224,40 @@ require a completed scan. The daily reminder pass also works before a scan when 
 certification dates or supervisor locker dates are present. Both locker expiry types use
 the same 30-, 14-, and 7-day ladder and notification deduplication as certifications.
 
+### Local scanner
+
+These routes use the dedicated scanner credential from
+[Configuration](./configuration.md#local-scanner-environment). Both return `404`
+when the worker transport is disabled and `401` for an invalid bearer credential
+when it is enabled.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| `POST` | `/worker/claim` | None | `200` with a JSON job or `204` when the queue is empty. |
+| `POST` | `/worker/jobs/{job_id}` | JSON with `lease`, `html`, and `error`. Return a page in `html` or an error code in `error`, with the other field set to `null`. | `204` when accepted, `400` for invalid JSON or fields, `409` for a stale or incorrect lease, `413` for an oversized request. |
+
+For a local instance using worker mode, poll with the configured credential.
+
+```bash
+curl -i -X POST -H "Authorization: Bearer $LOCAL_WORKER_TOKEN" http://127.0.0.1:8000/worker/claim
+```
+
+```text
+HTTP/1.1 204 No Content
+cache-control: no-store
+```
+
+A `200` reply contains `id`, `member_code`, and `lease`. For example, the worker
+responds to a browser error for job `1` with the lease returned for that job.
+
+```bash
+curl -i -H "Authorization: Bearer $LOCAL_WORKER_TOKEN" -H "Content-Type: application/json" --data "{\"lease\":\"$LEASE\",\"html\":null,\"error\":\"browser\"}" http://127.0.0.1:8000/worker/jobs/1
+```
+
+```text
+HTTP/1.1 204 No Content
+```
+
 ### Health
 
 | Method | Path | Auth | Description |
@@ -240,8 +274,9 @@ curl http://127.0.0.1:8000/healthz
 
 ## Command line
 
-Installing the package registers two console scripts. Both can also be run as modules —
-`python -m lss_report.cli` and `python -m lss_report.web.server`.
+Installing the package registers three console scripts. They can also be run as
+modules using `python -m lss_report.web.server`, `python -m lss_report.cli`, and
+`python -m lss_report.worker`.
 
 ### `lss-web`
 
@@ -324,6 +359,23 @@ each row. Everyone below the `Away Spring / Summer` marker is flagged `away`.
 That marker is the literal heading in the hand-maintained form this script reads, so it
 stays as it is. The application itself labels the section `Away`, because which semester
 someone is away for changes.
+
+### `lss-worker`
+
+Runs the outbound Society scanner. Set the worker origin and credential before starting
+it. See [Local scanner](./deployment.md#local-scanner).
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--env-file` | path | required | Worker settings file, for example `.env.worker`. |
+| `--log-file` | path | `data/local-worker.log` | Rotating log. The process lock is stored with a `.lock` suffix. |
+
+```bash
+lss-worker --env-file .env.worker --log-file data/local-worker.log
+```
+
+The process polls until stopped. It exits with status `2` for a configuration error
+and `1` for an unexpected failure.
 
 ## Python package
 

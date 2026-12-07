@@ -1,19 +1,16 @@
 # FAQ
 
 Questions about why the tool behaves the way it does. Error messages with a fix are in
-[Configuration](configuration.md#troubleshooting).
+[Troubleshooting](./troubleshooting.md).
 
 ## The dates
 
 ???+ question "Where do the expiry dates come from? I can't find them on the Society's site."
 
-    They aren't there. A Society member page publishes a name, a member ID, and each
-    award's title and certification date — and nothing else. Every expiry on this grid is
-    computed as the certification date plus that column's validity period.
-
-    This is the single most important thing to know about the tool. It is also why an
-    award title that no rule recognises is a real problem rather than a cosmetic one: an
-    unmapped award contributes no expiry to any column, and the cell goes grey.
+    The app adds the [column's validity period](./configuration.md#certification-validity-periods)
+    to the course date. If the Society lists an **Expired On** date instead of a
+    certification date, the app works back to the original date first. An unmapped
+    award contributes no expiry.
 
 ??? question "Why does a first aid date here not match my certificate?"
 
@@ -71,9 +68,8 @@ Questions about why the tool behaves the way it does. Error messages with a fix 
 
 ??? question "Why does a scan take a minute?"
 
-    One request per staff member, spaced 1.1 seconds apart, on purpose, plus a second one
-    for each member who holds a Red Cross certificate. Forty-five people is about fifty
-    seconds of deliberate waiting, more if most of them have both.
+    The Society lookups are spaced 1.1 seconds apart. A second Society ID needs another
+    lookup, and each Red Cross certificate number adds a separate check.
 
     The tool reads two third parties' websites on behalf of staff who have supplied their
     member IDs and certificate numbers for verification. Going slowly is the courtesy that
@@ -81,9 +77,8 @@ Questions about why the tool behaves the way it does. Error messages with a fix 
 
 ??? question "The page came straight back — did the scan actually run?"
 
-    Yes. The scan runs on a background thread and the request returns immediately, because
-    holding an HTTP request open for a minute would be worse. Reload the dashboard, or
-    check `/scan/status`, to see progress.
+    **Overview** returns immediately while the scan runs in the background. Watch
+    **Last scan** for progress and **Showing results from** for the date of the grid.
 
     Only one scan runs at a time. Pressing the button again while one is running does
     nothing.
@@ -94,20 +89,17 @@ Questions about why the tool behaves the way it does. Error messages with a fix 
     once a day — a repeat on the same date is skipped, so a restart cannot cause a second
     one.
 
-    Each scan replaces the results it stores, and the dashboard always reads the most
-    recent completed scan.
+    The dashboard reads the most recent completed scan. A failed scan leaves the
+    previous successful grid available.
 
 ## Reminders
 
 ??? question "Why didn't someone get their reminder?"
 
-    Three possibilities, and all three are silent by design:
-
-    - They have no email address on their roster entry. Reminders skip them. The
-      **Reminders** page flags this in red on the forward schedule.
-    - `RESEND_API_KEY` is unset, so nothing is sent at all.
-    - The reminder was already sent. Each combination of person, award, expiry, ladder
-      step, and channel sends exactly once, ever.
+    Check whether the person is marked **Away**, whether their roster entry has an
+    email address, and whether the reminder appears under **Already sent**. The
+    operator can verify the scheduler and Resend in
+    [Troubleshooting](./troubleshooting.md#reminders).
 
 ??? question "Can I resend a reminder, or send one early?"
 
@@ -119,7 +111,7 @@ Questions about why the tool behaves the way it does. Error messages with a fix 
     its own answer to the deduplication question, and the automatic ladder covers the real
     need.
 
-??? question "Someone's certification expires in 40 days but they aren't on the schedule. Why?"
+??? question "How far ahead does the reminder schedule look?"
 
     The forward schedule looks 60 days ahead and lists a row for each ladder step that
     falls inside that window. A certification expiring in 40 days has its 30-day reminder
@@ -129,8 +121,8 @@ Questions about why the tool behaves the way it does. Error messages with a fix 
     completed scan. A certification renewed since the last scan, or a person added since,
     won't appear until the next scan runs.
 
-    Manual certification dates and supervisor locker dates move the schedule the moment
-    they are saved. Both work before the first scan.
+    Manual certification dates, enabled supervisor locker dates, and enabled criminal
+    record check dates update the schedule when saved. They work before the first scan.
 
 ## The roster
 
@@ -147,9 +139,8 @@ Questions about why the tool behaves the way it does. Error messages with a fix 
 
 ??? question "I removed the wrong person. Can I undo it?"
 
-    Not from the interface. Removal is a soft delete, so their historical scan results are
-    still in the database and past reports stay reproducible, but there is no restore
-    button.
+    The interface has no restore button. Removal archives the roster record and keeps
+    its historical scan data until retention cleanup. New downloads use the active roster.
 
     Re-adding them works and their member code is free again — but it creates a new roster
     entry, and the old scan results stay attached to the old one.
@@ -188,8 +179,7 @@ Questions about why the tool behaves the way it does. Error messages with a fix 
 ??? question "Why does the database still have a phone field if the panel does not?"
 
     An SMS channel was built and then removed. The `phone` and `sms_consent_at` columns
-    were left in the schema because dropping a column means a migration against a live
-    database, and there is no migration system.
+    remain in the schema for compatibility with existing databases.
 
     Nothing reads them. The delivery layer is a `Channel` protocol with one implementation,
     so a second channel can be added later without touching the scheduler or the

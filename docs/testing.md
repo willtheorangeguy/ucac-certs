@@ -12,15 +12,8 @@ and installed dependencies.
 .venv/bin/python -m pytest
 ```
 
-```text
-299 passed, 1 warning in 16.66s
-```
-
 Configuration lives in `pyproject.toml`: `testpaths` is `tests`, and `addopts` is `-q`, so
 plain `pytest` from the repository root does the right thing.
-
-The warning in this run is a dependency deprecation notice about `httpx` in the Starlette
-test client. Warning counts and timings depend on installed dependency versions.
 
 ### Narrower runs
 
@@ -41,6 +34,7 @@ python -m pytest -k "expiry or reminder" -v
 | `test_scraper.py` | Page parsing, both card shapes, name warnings, member ID mismatches, retries |
 | `test_redcross.py` | Validator result parsing, the three-year working-back, retries, digits-only numbers |
 | `test_scans.py` | The two sources merged into one grid, and a Red Cross failure staying a warning |
+| `test_worker.py` | Worker queue lifetime, job exchange, and scanner handling |
 | `test_excel.py` | Fill colours landing on the right cells, real date values, the Diagnostics sheet |
 | `test_pdf.py` | Certification and first aider PDFs, markup escaping, and a large first aider roster kept to one page |
 | `test_lockers.py` | Five-column workbook and PDF exports, expiry colours, literal locker numbers, empty reports, and PDF pagination |

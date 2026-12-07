@@ -1,7 +1,7 @@
 # CI/CD
 
-Four GitHub Actions workflows. Two look after the application, two look after this
-documentation site.
+GitHub Actions tests and deploys the application, packages tagged Docker releases,
+and builds and checks the documentation site.
 
 ```mermaid
 graph LR
@@ -9,6 +9,8 @@ graph LR
   M[Push to main<br>outside docs] -->|tests, then flyctl deploy| DP[Deploy]
   D[Push to main<br>touching docs] -->|mkdocs build| DOC[Docs]
   R[Pull request<br>touching docs] -->|lint and strict build| DL[Docs Lint]
+  T[Published release] -->|build tagged image| REL[Release]
+  REL -->|publish image| GHCR[GitHub Container Registry]
   DP -->|new machine version| F[Fly.io]
   DOC -->|Pages artifact| G[GitHub Pages]
 ```
@@ -63,6 +65,14 @@ machine, and a redeploy replaces the machine, which takes any scan in progress w
     Keep that `paths-ignore` list in step with the paths `docs.yml` watches. If a path
     appears in neither, a change to it deploys nothing and publishes nothing.
 
+### Release
+
+`.github/workflows/release.yml` builds the tagged source for Linux AMD64 and ARM64,
+publishes the image to GitHub Container Registry, and attaches `env.example` and
+`docker-compose.yml` to the release. It triggers when a release is published and
+also supports a manual run from the default branch for an existing draft release tag.
+The attached environment file names the image for that release.
+
 ## Documentation workflows
 
 Both are thin callers. All build logic lives in
@@ -106,10 +116,14 @@ pip install -r .mkdocs-shared/shared/requirements-docs.txt
 mkdir -p docs/stylesheets docs/javascript overrides/.icons
 cp -r .mkdocs-shared/design-system/stylesheets/. docs/stylesheets/
 cp -r .mkdocs-shared/design-system/javascript/. docs/javascript/
+cp -n .mkdocs-shared/design-system/images/favicon.svg docs/images/favicon.svg
 cp -rn .mkdocs-shared/design-system/overrides/. overrides/
 cp -rn .mkdocs-shared/design-system/icons/. overrides/.icons/
 mkdocs build --strict
 ```
+
+For PowerShell, run the template repository's `scripts/docs-serve.ps1 -Build`
+from this project's root. Use the same script without `-Build` for a live preview.
 
 The staged directories are gitignored. A committed copy would freeze this repository on an
 old version of a shared file and the site would drift from the rest.
